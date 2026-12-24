@@ -451,20 +451,15 @@ export default function AnalyticsSidebar({
                 <span className="text-[11px] font-medium text-zinc-300">
                   Timeline
                 </span>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-mono text-zinc-500 tabular-nums">
-                    {daily?.pointCount ?? 0} pts
-                  </span>
-                  {daily && daily.segments.length > 0 && (
-                    <button
-                      onClick={handleExportCsv}
-                      className="flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-white/10 hover:text-white transition"
-                      title="Export day timeline as CSV"
-                    >
-                      <Download className="h-2.5 w-2.5" /> CSV
-                    </button>
-                  )}
-                </div>
+                {daily && daily.segments.length > 0 && (
+                  <button
+                    onClick={handleExportCsv}
+                    className="flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-white/10 hover:text-white transition"
+                    title="Export day timeline as CSV"
+                  >
+                    <Download className="h-2.5 w-2.5" /> CSV
+                  </button>
+                )}
               </div>
 
               {!daily || daily.segments.length === 0 ? (

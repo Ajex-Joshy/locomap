@@ -79,7 +79,7 @@ function getTodayLocalDate(): string {
 export default function LocoMapDashboard() {
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [data, setData] = useState<AnalyticsResponse | null>(null);
-  const [showFog, setShowFog] = useState(true);
+  const [showFog, setShowFog] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<"map" | "analytics">("map");
   const [authState, setAuthState] = useState<
