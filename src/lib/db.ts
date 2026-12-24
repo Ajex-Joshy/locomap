@@ -103,6 +103,12 @@ function getSqlite(): DatabaseSync {
       radius_m REAL NOT NULL DEFAULT 100,
       created_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS geocode_cache (
+      lat_key TEXT PRIMARY KEY,
+      display_name TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
   `);
 
   sqliteInstance = db;
@@ -154,6 +160,12 @@ async function getPg(): Promise<Pool> {
         lat DOUBLE PRECISION NOT NULL,
         lng DOUBLE PRECISION NOT NULL,
         radius_m DOUBLE PRECISION NOT NULL DEFAULT 100,
+        created_at BIGINT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS geocode_cache (
+        lat_key TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
         created_at BIGINT NOT NULL
       );
     `);
@@ -351,4 +363,43 @@ export async function deletePlace(id: number): Promise<void> {
 
   const db = getSqlite();
   db.prepare(`DELETE FROM places WHERE id = ?`).run(id);
+}
+
+export async function getCachedGeocode(latKey: string): Promise<string | null> {
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    const res = await pool.query(
+      `SELECT display_name FROM geocode_cache WHERE lat_key = $1 LIMIT 1`,
+      [latKey]
+    );
+    return (res.rows[0]?.display_name as string) ?? null;
+  }
+
+  const db = getSqlite();
+  const row = db
+    .prepare(`SELECT display_name FROM geocode_cache WHERE lat_key = ? LIMIT 1`)
+    .get(latKey) as { display_name?: string } | undefined;
+  return row?.display_name ?? null;
+}
+
+export async function saveCachedGeocode(
+  latKey: string,
+  displayName: string
+): Promise<void> {
+  const now = Date.now();
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    await pool.query(
+      `INSERT INTO geocode_cache (lat_key, display_name, created_at)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (lat_key) DO UPDATE SET display_name = EXCLUDED.display_name`,
+      [latKey, displayName, now]
+    );
+    return;
+  }
+
+  const db = getSqlite();
+  db.prepare(
+    `INSERT OR REPLACE INTO geocode_cache (lat_key, display_name, created_at) VALUES (?, ?, ?)`
+  ).run(latKey, displayName, now);
 }

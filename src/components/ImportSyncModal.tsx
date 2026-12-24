@@ -3,7 +3,6 @@
 import React, { useState } from "react";
 import {
   X,
-  Database,
   Upload,
   Smartphone,
   Trash2,
@@ -51,35 +50,6 @@ export default function ImportSyncModal({
     typeof window !== "undefined"
       ? `${window.location.origin}/api/locations?token=YOUR_LOCOMAP_SECRET`
       : "/api/locations?token=YOUR_LOCOMAP_SECRET";
-
-  const handleLoadDemo = async () => {
-    setLoading(true);
-    setStatus(null);
-    try {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-      const res = await fetch("/api/import", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          type: "demo",
-          tzOffset: new Date().getTimezoneOffset(),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed");
-      setStatus(
-        `Loaded ${data.importedPoints} GPS points and ${data.importedPlaces} places across 7 days!`
-      );
-      onDataChanged();
-    } catch (err) {
-      setStatus(err instanceof Error ? err.message : "Failed to load demo");
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleGpxUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -227,28 +197,6 @@ export default function ImportSyncModal({
                   Install
                 </button>
               )}
-            </div>
-          </div>
-
-          {/* Demo Data */}
-          <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
-                  <Database className="h-3.5 w-3.5 text-emerald-400" />
-                  Sample 7-Day Dataset
-                </div>
-                <p className="mt-0.5 text-[11px] text-zinc-400">
-                  Load realistic trips, stops, and H3 zones to preview analytics.
-                </p>
-              </div>
-              <button
-                onClick={handleLoadDemo}
-                disabled={loading}
-                className="shrink-0 rounded-full bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50 transition"
-              >
-                Load
-              </button>
             </div>
           </div>
 

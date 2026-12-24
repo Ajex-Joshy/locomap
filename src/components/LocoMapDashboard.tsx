@@ -101,11 +101,6 @@ export default function LocoMapDashboard() {
   const watchIdRef = useRef<number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
 
-  // Time-Lapse Replay state
-  const [isReplaying, setIsReplaying] = useState(false);
-  const [replayProgress, setReplayProgress] = useState<number>(0);
-  const [replayActive, setReplayActive] = useState(false);
-
   const fetchAnalytics = useCallback(
     async (dateStr: string) => {
       try {
@@ -203,9 +198,6 @@ export default function LocoMapDashboard() {
   useEffect(() => {
     if (!selectedDate || authState !== "authenticated") return;
     fetchAnalytics(selectedDate);
-    setIsReplaying(false);
-    setReplayActive(false);
-    setReplayProgress(0);
   }, [selectedDate, authState, fetchAnalytics]);
 
   // Auto-refresh today's travel every 10s while tab is visible (for OwnTracks live trail)
@@ -320,69 +312,6 @@ export default function LocoMapDashboard() {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
   }, []);
-
-  // Compute replay time bounds from day segments
-  const timeBounds = useMemo(() => {
-    const segs = data?.daily.segments || [];
-    if (segs.length === 0) return null;
-    const min = segs[0].startTime;
-    const max = segs[segs.length - 1].endTime;
-    if (max <= min) return null;
-    return { min, max };
-  }, [data]);
-
-  const replayTime = useMemo(() => {
-    if (!replayActive || !timeBounds) return null;
-    return (
-      timeBounds.min +
-      ((timeBounds.max - timeBounds.min) * replayProgress) / 100
-    );
-  }, [replayActive, timeBounds, replayProgress]);
-
-  const replayLabel = useMemo(() => {
-    if (!timeBounds) return "--:--";
-    const t =
-      timeBounds.min +
-      ((timeBounds.max - timeBounds.min) * replayProgress) / 100;
-    return new Date(t).toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  }, [timeBounds, replayProgress]);
-
-  // Replay animation loop
-  useEffect(() => {
-    if (!isReplaying) return;
-    const timer = setInterval(() => {
-      setReplayProgress((prev) => {
-        if (prev >= 100) {
-          setIsReplaying(false);
-          return 100;
-        }
-        return Math.min(100, prev + 1.2);
-      });
-    }, 80);
-    return () => clearInterval(timer);
-  }, [isReplaying]);
-
-  const handleToggleReplay = () => {
-    if (!timeBounds) return;
-    if (!replayActive) {
-      setReplayActive(true);
-      setReplayProgress(0);
-      setIsReplaying(true);
-    } else if (isReplaying) {
-      setIsReplaying(false);
-    } else {
-      if (replayProgress >= 100) setReplayProgress(0);
-      setIsReplaying(true);
-    }
-  };
-
-  const handleSeekReplay = (val: number) => {
-    setReplayActive(true);
-    setReplayProgress(val);
-  };
 
   // Live GPS Tracking (persisted in localStorage so refresh never turns it off)
   const stopTracking = useCallback((clearPref = false) => {
@@ -681,7 +610,6 @@ export default function LocoMapDashboard() {
           fogHexes={data?.fogHexes ?? []}
           showFog={showFog}
           livePosition={livePosition}
-          replayTime={replayTime}
           onSelectStay={handleNameStay}
         />
       </main>
@@ -714,12 +642,6 @@ export default function LocoMapDashboard() {
         showFog={showFog}
         onToggleFog={() => setShowFog((v) => !v)}
         onOpenSettings={() => setIsImportOpen(true)}
-        isReplaying={isReplaying}
-        onToggleReplay={handleToggleReplay}
-        replayProgress={replayProgress}
-        onSeekReplay={handleSeekReplay}
-        canReplay={Boolean(timeBounds)}
-        replayLabel={replayLabel}
         userEmail={userEmail}
         onSignOut={supabaseEnabled ? handleSignOut : undefined}
       />

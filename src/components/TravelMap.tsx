@@ -17,7 +17,6 @@ interface TravelMapProps {
   fogHexes: HexFeature[];
   showFog: boolean;
   livePosition: { lat: number; lng: number; accuracy?: number } | null;
-  replayTime: number | null; // epoch ms when replaying, null when static
   onSelectStay?: (stay: StaySegment) => void;
 }
 
@@ -35,14 +34,12 @@ export default function TravelMap({
   fogHexes,
   showFog,
   livePosition,
-  replayTime,
   onSelectStay,
 }: TravelMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const stayMarkersRef = useRef<maplibregl.Marker[]>([]);
   const liveMarkerRef = useRef<maplibregl.Marker | null>(null);
-  const replayMarkerRef = useRef<maplibregl.Marker | null>(null);
   const isMapLoadedRef = useRef(false);
   const lastFittedKeyRef = useRef<string>("");
 
@@ -236,13 +233,10 @@ export default function TravelMap({
         (s): s is StaySegment => s.type === "stay"
       );
 
-      // Build journey GeoJSON (clipped to replayTime if active)
+      // Build journey GeoJSON
       const features = journeys
         .map((j) => {
-          const pts =
-            replayTime != null
-              ? j.points.filter((p) => p.timestamp <= replayTime)
-              : j.points;
+          const pts = j.points;
           if (pts.length < 2) return null;
           return {
             type: "Feature" as const,
@@ -309,7 +303,7 @@ export default function TravelMap({
         el.className =
           "group flex items-center gap-1.5 rounded-full bg-zinc-950/85 border border-white/15 px-2.5 py-1 text-[11px] font-medium text-zinc-100 shadow-lg backdrop-blur-md hover:border-emerald-400/60 transition";
         el.innerHTML = `<span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span><span>${
-          s.placeName || "Stop"
+          s.placeName || `${s.lat.toFixed(4)}, ${s.lng.toFixed(4)}`
         }</span><span class="font-mono text-[10px] text-zinc-400">${s.durationMinutes}m</span>`;
         el.onclick = () => onSelectStay?.(s);
 
@@ -328,44 +322,9 @@ export default function TravelMap({
 
       // Fit bounds only on first load of a day's segments (not on every 10s live refresh)
       const fitKey = `${segments[0]?.id ?? "empty"}-${segments.length}`;
-      if (hasBounds && replayTime == null && lastFittedKeyRef.current !== fitKey) {
+      if (hasBounds && lastFittedKeyRef.current !== fitKey) {
         lastFittedKeyRef.current = fitKey;
         map.fitBounds(bounds, { padding: 70, maxZoom: 14.5, duration: 700 });
-      }
-
-      // Replay moving dot
-      if (replayTime != null) {
-        let currentPt: { lat: number; lng: number } | null = null;
-        for (const seg of segments) {
-          if (seg.type === "stay") {
-            if (replayTime >= seg.startTime && replayTime <= seg.endTime) {
-              currentPt = { lat: seg.lat, lng: seg.lng };
-              break;
-            }
-          } else {
-            for (const p of seg.points) {
-              if (p.timestamp <= replayTime) {
-                currentPt = { lat: p.lat, lng: p.lng };
-              }
-            }
-          }
-        }
-
-        if (currentPt) {
-          if (!replayMarkerRef.current) {
-            const dot = document.createElement("div");
-            dot.className =
-              "h-4 w-4 rounded-full bg-amber-400 border-2 border-white shadow-[0_0_16px_rgba(251,191,36,0.9)]";
-            replayMarkerRef.current = new maplibregl.Marker({ element: dot })
-              .setLngLat([currentPt.lng, currentPt.lat])
-              .addTo(map);
-          } else {
-            replayMarkerRef.current.setLngLat([currentPt.lng, currentPt.lat]);
-          }
-        }
-      } else if (replayMarkerRef.current) {
-        replayMarkerRef.current.remove();
-        replayMarkerRef.current = null;
       }
     };
 
@@ -374,7 +333,7 @@ export default function TravelMap({
     } else {
       map.once("load", updateData);
     }
-  }, [segments, offlinePoints, replayTime, onSelectStay]);
+  }, [segments, offlinePoints, onSelectStay]);
 
   // Live position marker
   useEffect(() => {

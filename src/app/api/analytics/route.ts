@@ -5,6 +5,7 @@ import {
   computeH3Index,
   getHexBoundaries,
 } from "@/lib/geo";
+import { reverseGeocodeStop } from "@/lib/geocode";
 import { isRequestAuthorized } from "@/lib/auth";
 
 function formatLocalDate(timestampMs: number, tzOffsetMin: number): string {
@@ -47,6 +48,15 @@ export async function GET(req: NextRequest) {
       dayPoints,
       savedPlaces,
       tzOffsetMin
+    );
+
+    // Reverse-geocode any stays in the selected day that don't have a custom place name
+    await Promise.all(
+      daily.segments.map(async (seg) => {
+        if (seg.type === "stay" && !seg.placeName) {
+          seg.placeName = await reverseGeocodeStop(seg.lat, seg.lng);
+        }
+      })
     );
 
     const availableDates = Array.from(byDate.keys()).sort();

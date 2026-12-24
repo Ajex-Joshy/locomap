@@ -32,6 +32,7 @@ export interface StaySegment {
   pointCount: number;
   placeName?: string;
   placeCategory?: string;
+  isCustomPlace?: boolean;
 }
 
 export interface JourneySegment {
@@ -343,6 +344,7 @@ export function segmentDayTimeline(
         pointCount: count,
         placeName: matched?.name,
         placeCategory: matched?.category,
+        isCustomPlace: Boolean(matched),
       });
 
       // Next journey can start from the last point of this stay

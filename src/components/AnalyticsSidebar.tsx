@@ -156,7 +156,7 @@ export default function AnalyticsSidebar({
               String(s.durationMinutes),
               "0",
               "stationary",
-              s.placeName || "Unnamed Stop",
+              s.placeName || `${s.lat.toFixed(4)}, ${s.lng.toFixed(4)}`,
             ]
           : [
               "journey",
@@ -491,7 +491,8 @@ export default function AnalyticsSidebar({
                         <span className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-emerald-400 ring-4 ring-zinc-950" />
                         <div>
                           <div className="text-xs font-medium text-zinc-100">
-                            {seg.placeName || "Unnamed Stop"}
+                            {seg.placeName ||
+                              `${seg.lat.toFixed(4)}, ${seg.lng.toFixed(4)}`}
                           </div>
                           <div className="text-[11px] text-zinc-500 tabular-nums">
                             {formatTime(seg.startTime)} –{" "}
@@ -499,10 +500,11 @@ export default function AnalyticsSidebar({
                             {formatDuration(seg.durationMinutes)}
                           </div>
                         </div>
-                        {!seg.placeName && (
+                        {!seg.isCustomPlace && (
                           <button
                             onClick={() => onNameStay(seg)}
                             className="flex shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-emerald-400/50 hover:text-emerald-300 transition"
+                            title="Save custom name (e.g. Home, Office)"
                           >
                             <Plus className="h-2.5 w-2.5" /> Name
                           </button>
