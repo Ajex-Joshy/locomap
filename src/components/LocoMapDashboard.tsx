@@ -8,6 +8,7 @@ import AnalyticsSidebar, {
 } from "./AnalyticsSidebar";
 import LiveTrackerBar from "./LiveTrackerBar";
 import ImportSyncModal, { type SavedPlaceItem } from "./ImportSyncModal";
+import ActionModal, { type ActionModalConfig } from "./ActionModal";
 import {
   computeDailyAnalytics,
   type DailyAnalytics,
@@ -81,6 +82,9 @@ export default function LocoMapDashboard() {
   const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [showFog, setShowFog] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [actionModal, setActionModal] = useState<ActionModalConfig | null>(
+    null
+  );
   const [mobileTab, setMobileTab] = useState<"map" | "analytics">("map");
   const [authState, setAuthState] = useState<
     "checking" | "authenticated" | "locked"
@@ -489,60 +493,81 @@ export default function LocoMapDashboard() {
     };
   }, [data?.daily, offlinePointsForDay, selectedDate]);
 
-  const handleNameStay = async (stay: StaySegment) => {
-    const name = window.prompt(
-      "Name this place (e.g. Home, Office, Favorite Cafe):"
-    );
-    if (!name || !name.trim()) return;
-    try {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-      await fetch("/api/places", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          name: name.trim(),
-          category: "custom",
-          lat: stay.lat,
-          lng: stay.lng,
-          radius_m: 120,
-        }),
-      });
-      fetchAnalytics(selectedDate);
-    } catch (err) {
-      console.error("Failed to save place:", err);
-    }
+  const handleNameStay = (stay: StaySegment) => {
+    setActionModal({
+      mode: "prompt",
+      title: "Name this place",
+      description: stay.placeName
+        ? `Current area: ${stay.placeName}`
+        : `Coordinates: ${stay.lat.toFixed(4)}, ${stay.lng.toFixed(4)}`,
+      placeholder: "e.g. Home, Office, Gym...",
+      presets: ["Home", "Office", "Gym", "Cafe"],
+      confirmLabel: "Save Place",
+      onConfirm: async (name) => {
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+        await fetch("/api/places", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            name,
+            category: name.toLowerCase(),
+            lat: stay.lat,
+            lng: stay.lng,
+            radius_m: 120,
+          }),
+        });
+        if (selectedDate) fetchAnalytics(selectedDate);
+      },
+    });
   };
 
-  const handleResetTrip = async (id: "A" | "B") => {
-    if (!window.confirm(`Reset Trip ${id} odometer to 0 km?`)) return;
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-    };
-    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-    await fetch("/api/trips", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ id, action: "reset" }),
+  const handleResetTrip = (id: "A" | "B") => {
+    setActionModal({
+      mode: "confirm",
+      title: `Reset Trip ${id} Odometer?`,
+      description: `This will zero out Trip ${id} and start counting distance from now.`,
+      confirmLabel: `Reset Trip ${id}`,
+      destructive: true,
+      onConfirm: async () => {
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+        await fetch("/api/trips", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ id, action: "reset" }),
+        });
+        if (selectedDate) fetchAnalytics(selectedDate);
+      },
     });
-    if (selectedDate) fetchAnalytics(selectedDate);
   };
 
-  const handleRenameTrip = async (id: "A" | "B", currentLabel: string) => {
-    const label = window.prompt(`Rename ${currentLabel}:`, currentLabel);
-    if (!label || !label.trim()) return;
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-    };
-    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-    await fetch("/api/trips", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ id, action: "rename", label: label.trim() }),
+  const handleRenameTrip = (id: "A" | "B", currentLabel: string) => {
+    setActionModal({
+      mode: "prompt",
+      title: `Rename Trip ${id}`,
+      description: "Give this odometer a custom label.",
+      initialValue: currentLabel,
+      placeholder: "e.g. Weekend Trip, Fuel Tank...",
+      presets: ["Weekend Trip", "Fuel Tank", "Commute"],
+      confirmLabel: "Rename",
+      onConfirm: async (label) => {
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+        await fetch("/api/trips", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ id, action: "rename", label }),
+        });
+        if (selectedDate) fetchAnalytics(selectedDate);
+      },
     });
-    if (selectedDate) fetchAnalytics(selectedDate);
   };
 
   const handleSaveCurrentPlace = async (name: string, category: string) => {
@@ -766,6 +791,11 @@ export default function LocoMapDashboard() {
         places={data?.places ?? []}
         onSaveCurrentPlace={handleSaveCurrentPlace}
         onDeletePlace={handleDeletePlace}
+      />
+
+      <ActionModal
+        config={actionModal}
+        onClose={() => setActionModal(null)}
       />
     </div>
   );
