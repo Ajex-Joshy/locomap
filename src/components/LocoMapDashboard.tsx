@@ -2,7 +2,10 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import TravelMap from "./TravelMap";
-import AnalyticsSidebar, { type TripOdometer } from "./AnalyticsSidebar";
+import AnalyticsSidebar, {
+  type MonthlyWeek,
+  type TripOdometer,
+} from "./AnalyticsSidebar";
 import LiveTrackerBar from "./LiveTrackerBar";
 import ImportSyncModal, { type SavedPlaceItem } from "./ImportSyncModal";
 import {
@@ -61,6 +64,7 @@ interface AnalyticsResponse {
     };
   };
   topPlaces: { name: string; totalMinutes: number; visits: number }[];
+  monthlyWeeks?: MonthlyWeek[];
   trips?: TripOdometer[];
   places?: SavedPlaceItem[];
   fogHexes: HexFeature[];
@@ -705,6 +709,7 @@ export default function LocoMapDashboard() {
           allTime={data?.allTime ?? null}
           periods={data?.periods ?? null}
           topPlaces={data?.topPlaces ?? []}
+          monthlyWeeks={data?.monthlyWeeks ?? []}
           trips={data?.trips ?? []}
           onResetTrip={handleResetTrip}
           onRenameTrip={handleRenameTrip}

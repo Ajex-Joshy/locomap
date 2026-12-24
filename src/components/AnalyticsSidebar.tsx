@@ -71,6 +71,14 @@ export interface TripOdometer {
   maxSpeedKmh: number;
 }
 
+export interface MonthlyWeek {
+  label: string;
+  range: string;
+  totalKm: number;
+  walkingKm: number;
+  drivingKm: number;
+}
+
 interface AnalyticsSidebarProps {
   selectedDate: string;
   onSelectDate: (date: string) => void;
@@ -79,6 +87,7 @@ interface AnalyticsSidebarProps {
   allTime: AllTimeStats | null;
   periods: { last7: PeriodSummary; last30: PeriodSummary } | null;
   topPlaces: TopPlace[];
+  monthlyWeeks?: MonthlyWeek[];
   trips: TripOdometer[];
   onResetTrip: (id: "A" | "B") => void;
   onRenameTrip: (id: "A" | "B", currentLabel: string) => void;
@@ -150,6 +159,7 @@ export default function AnalyticsSidebar({
   allTime,
   periods,
   topPlaces,
+  monthlyWeeks = [],
   trips,
   onResetTrip,
   onRenameTrip,
@@ -159,7 +169,7 @@ export default function AnalyticsSidebar({
   const [tab, setTab] = useState<"day" | "insights">("day");
   const [windowKey, setWindowKey] = useState<"7d" | "30d" | "all">("7d");
 
-  const maxRecentKm = Math.max(1, ...recentDays.map((d) => d.totalKm));
+  const maxWeekKm = Math.max(1, ...monthlyWeeks.map((w) => w.totalKm));
   const hourlyKm = daily?.hourlyKm || new Array(24).fill(0);
   const maxHourlyKm = Math.max(0.2, ...hourlyKm);
 
@@ -321,8 +331,7 @@ export default function AnalyticsSidebar({
               <p className="mt-1 text-xs text-zinc-400 tabular-nums">
                 {formatDuration(daily?.movingMinutes ?? 0)} moving ·{" "}
                 {daily?.placesCount ?? 0}{" "}
-                {daily?.placesCount === 1 ? "stop" : "stops"} ·{" "}
-                {daily?.uniqueHexes ?? 0} zones
+                {daily?.placesCount === 1 ? "stop" : "stops"}
               </p>
 
               {/* On Foot vs Drive Split */}
@@ -356,36 +365,7 @@ export default function AnalyticsSidebar({
                     <span className="text-[11px] text-zinc-400">km</span>
                   </div>
                   <div className="mt-0.5 text-[10px] text-zinc-400 tabular-nums">
-                    {formatDuration(daily?.drivingMinutes ?? 0)} ·{" "}
-                    {daily?.maxSpeedKmh ?? 0} km/h peak
-                  </div>
-                </div>
-              </div>
-
-              {/* Compact Secondary Strip */}
-              <div className="mt-2 grid grid-cols-3 divide-x divide-white/[0.07] rounded-xl border border-white/[0.07] bg-white/[0.02] py-2 text-center">
-                <div>
-                  <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                    Peak
-                  </div>
-                  <div className="mt-0.5 text-xs font-semibold text-zinc-200 tabular-nums">
-                    {daily?.maxSpeedKmh ?? 0} km/h
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                    Radius
-                  </div>
-                  <div className="mt-0.5 text-xs font-semibold text-zinc-200 tabular-nums">
-                    {daily?.furthestFromStartKm ?? 0} km
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                    Zones
-                  </div>
-                  <div className="mt-0.5 text-xs font-semibold text-zinc-200 tabular-nums">
-                    {daily?.uniqueHexes ?? 0} hex
+                    {formatDuration(daily?.drivingMinutes ?? 0)} driving
                   </div>
                 </div>
               </div>
@@ -461,56 +441,6 @@ export default function AnalyticsSidebar({
                   <span>12p</span>
                   <span>6p</span>
                   <span>11p</span>
-                </div>
-              </div>
-            )}
-
-            {/* 14-Day Activity Spark Bars */}
-            {recentDays.length > 0 && (
-              <div className="border-t border-white/[0.06] pt-4">
-                <div className="mb-2.5 flex items-center justify-between text-[11px]">
-                  <span className="font-medium text-zinc-300">14-Day Trend</span>
-                  <span className="text-zinc-500 tabular-nums">
-                    {allTime?.totalDays ?? 0}d · {allTime?.totalUniqueHexes ?? 0}{" "}
-                    zones
-                  </span>
-                </div>
-                <div className="flex h-14 items-end gap-1">
-                  {recentDays.map((d) => {
-                    const heightPct = Math.max(
-                      10,
-                      Math.round((d.totalKm / maxRecentKm) * 100)
-                    );
-                    const isSelected = d.date === selectedDate;
-                    return (
-                      <button
-                        key={d.date}
-                        onClick={() => onSelectDate(d.date)}
-                        title={`${d.date}: ${d.totalKm} km`}
-                        className="group flex flex-1 flex-col items-center gap-1"
-                      >
-                        <div className="flex h-10 w-full items-end">
-                          <div
-                            className={`w-full rounded-sm transition-all ${
-                              isSelected
-                                ? "bg-emerald-400"
-                                : "bg-white/15 group-hover:bg-white/35"
-                            }`}
-                            style={{ height: `${heightPct}%` }}
-                          />
-                        </div>
-                        <span
-                          className={`text-[9px] font-mono tabular-nums ${
-                            isSelected
-                              ? "text-emerald-400 font-semibold"
-                              : "text-zinc-500"
-                          }`}
-                        >
-                          {d.date.slice(8)}
-                        </span>
-                      </button>
-                    );
-                  })}
                 </div>
               </div>
             )}
@@ -742,6 +672,56 @@ export default function AnalyticsSidebar({
                       {activePeriod.co2SavedKg} kg
                     </div>
                   </div>
+                </div>
+              </div>
+            )}
+
+            {/* 4-Week Monthly Breakdown */}
+            {monthlyWeeks.length > 0 && (
+              <div className="border-t border-white/[0.06] pt-4">
+                <div className="mb-3 flex items-center justify-between text-[11px]">
+                  <span className="font-medium text-zinc-300">
+                    Monthly Trend (4 Weeks)
+                  </span>
+                  <span className="text-zinc-500">
+                    {selectedDate ? selectedDate.slice(0, 7) : ""}
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 items-end gap-2.5">
+                  {monthlyWeeks.map((w) => {
+                    const heightPct =
+                      w.totalKm > 0
+                        ? Math.max(14, Math.round((w.totalKm / maxWeekKm) * 100))
+                        : 6;
+                    return (
+                      <div
+                        key={w.label}
+                        className="flex flex-col items-center gap-1.5"
+                      >
+                        <span className="text-[10px] font-mono text-zinc-300 tabular-nums">
+                          {w.totalKm}km
+                        </span>
+                        <div className="flex h-20 w-full items-end rounded-lg bg-white/[0.03] p-1">
+                          <div
+                            className={`w-full rounded-md transition-all ${
+                              w.totalKm > 0
+                                ? "bg-emerald-400/85"
+                                : "bg-white/10"
+                            }`}
+                            style={{ height: `${heightPct}%` }}
+                          />
+                        </div>
+                        <div className="text-center">
+                          <div className="text-[10px] font-medium text-zinc-300">
+                            {w.label}
+                          </div>
+                          <div className="text-[9px] text-zinc-500">
+                            Days {w.range}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

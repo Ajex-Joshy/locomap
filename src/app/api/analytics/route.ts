@@ -173,6 +173,38 @@ export async function GET(req: NextRequest) {
       .sort((a, b) => b.totalMinutes - a.totalMinutes)
       .slice(0, 5);
 
+    // 4-Week breakdown for the selectedDate's month (Days 1-7, 8-14, 15-21, 22-end)
+    const monthPrefix = requestedDate.slice(0, 7); // YYYY-MM
+    const monthlyWeeks = [
+      { label: "Week 1", range: "1–7", totalKm: 0, walkingKm: 0, drivingKm: 0 },
+      { label: "Week 2", range: "8–14", totalKm: 0, walkingKm: 0, drivingKm: 0 },
+      { label: "Week 3", range: "15–21", totalKm: 0, walkingKm: 0, drivingKm: 0 },
+      { label: "Week 4", range: "22+", totalKm: 0, walkingKm: 0, drivingKm: 0 },
+    ];
+    for (const d of availableDates) {
+      if (!d.startsWith(monthPrefix)) continue;
+      const dayNum = Number(d.slice(8, 10));
+      const idx = dayNum <= 7 ? 0 : dayNum <= 14 ? 1 : dayNum <= 21 ? 2 : 3;
+      const stats =
+        d === requestedDate
+          ? daily
+          : computeDailyAnalytics(
+              d,
+              byDate.get(d) || [],
+              savedPlaces,
+              tzOffsetMin
+            );
+      monthlyWeeks[idx].totalKm = Number(
+        (monthlyWeeks[idx].totalKm + stats.totalKm).toFixed(2)
+      );
+      monthlyWeeks[idx].walkingKm = Number(
+        (monthlyWeeks[idx].walkingKm + stats.walkingKm).toFixed(2)
+      );
+      monthlyWeeks[idx].drivingKm = Number(
+        (monthlyWeeks[idx].drivingKm + stats.drivingKm).toFixed(2)
+      );
+    }
+
     const trips = odometers.map((odo) => {
       const pts = allPoints.filter((p) => p.timestamp >= odo.started_at);
       const stats = computeDailyAnalytics(`trip-${odo.id}`, pts, savedPlaces, 0);
@@ -213,6 +245,7 @@ export async function GET(req: NextRequest) {
         last30: last30Summary,
       },
       topPlaces,
+      monthlyWeeks,
       trips,
       fogHexes,
       places: savedPlaces,
