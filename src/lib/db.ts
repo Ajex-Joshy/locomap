@@ -49,6 +49,13 @@ export interface NewPlace {
   radius_m: number;
 }
 
+export interface TripOdometerRow {
+  id: string;
+  label: string;
+  started_at: number;
+  updated_at: number;
+}
+
 let sqliteInstance: DatabaseSync | null = null;
 let pgPool: Pool | null = null;
 let pgInitialized = false;
@@ -109,6 +116,13 @@ function getSqlite(): DatabaseSync {
       display_name TEXT NOT NULL,
       created_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS trips (
+      id TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      started_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
   `);
 
   sqliteInstance = db;
@@ -167,6 +181,13 @@ async function getPg(): Promise<Pool> {
         lat_key TEXT PRIMARY KEY,
         display_name TEXT NOT NULL,
         created_at BIGINT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS trips (
+        id TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        started_at BIGINT NOT NULL,
+        updated_at BIGINT NOT NULL
       );
     `);
     pgInitialized = true;
@@ -402,4 +423,73 @@ export async function saveCachedGeocode(
   db.prepare(
     `INSERT OR REPLACE INTO geocode_cache (lat_key, display_name, created_at) VALUES (?, ?, ?)`
   ).run(latKey, displayName, now);
+}
+
+export async function getTripOdometers(): Promise<TripOdometerRow[]> {
+  const now = Date.now();
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    await pool.query(
+      `INSERT INTO trips (id, label, started_at, updated_at)
+       VALUES ('A', 'Trip A', $1, $1), ('B', 'Trip B', $1, $1)
+       ON CONFLICT (id) DO NOTHING`,
+      [now]
+    );
+    const res = await pool.query(`SELECT * FROM trips ORDER BY id ASC`);
+    return res.rows.map((r) => ({
+      id: String(r.id),
+      label: String(r.label),
+      started_at: Number(r.started_at),
+      updated_at: Number(r.updated_at),
+    }));
+  }
+
+  const db = getSqlite();
+  db.prepare(
+    `INSERT OR IGNORE INTO trips (id, label, started_at, updated_at) VALUES ('A', 'Trip A', ?, ?)`
+  ).run(now, now);
+  db.prepare(
+    `INSERT OR IGNORE INTO trips (id, label, started_at, updated_at) VALUES ('B', 'Trip B', ?, ?)`
+  ).run(now, now);
+  return db
+    .prepare(`SELECT * FROM trips ORDER BY id ASC`)
+    .all() as unknown as TripOdometerRow[];
+}
+
+export async function updateTripOdometer(
+  id: "A" | "B",
+  opts: { reset?: boolean; label?: string }
+): Promise<TripOdometerRow[]> {
+  const now = Date.now();
+  await getTripOdometers(); // Ensure rows exist
+
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    if (opts.reset) {
+      await pool.query(
+        `UPDATE trips SET started_at = $1, updated_at = $1 WHERE id = $2`,
+        [now, id]
+      );
+    }
+    if (opts.label && opts.label.trim()) {
+      await pool.query(
+        `UPDATE trips SET label = $1, updated_at = $2 WHERE id = $3`,
+        [opts.label.trim(), now, id]
+      );
+    }
+    return getTripOdometers();
+  }
+
+  const db = getSqlite();
+  if (opts.reset) {
+    db.prepare(
+      `UPDATE trips SET started_at = ?, updated_at = ? WHERE id = ?`
+    ).run(now, now, id);
+  }
+  if (opts.label && opts.label.trim()) {
+    db.prepare(
+      `UPDATE trips SET label = ?, updated_at = ? WHERE id = ?`
+    ).run(opts.label.trim(), now, id);
+  }
+  return getTripOdometers();
 }

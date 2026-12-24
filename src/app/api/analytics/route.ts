@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getLocationPoints, getPlaces, LocationPointRow } from "@/lib/db";
+import {
+  getLocationPoints,
+  getPlaces,
+  getTripOdometers,
+  LocationPointRow,
+} from "@/lib/db";
 import {
   computeDailyAnalytics,
   computeH3Index,
@@ -24,9 +29,10 @@ export async function GET(req: NextRequest) {
     const requestedDate =
       searchParams.get("date") || formatLocalDate(Date.now(), tzOffsetMin);
 
-    const [allPoints, savedPlaces] = await Promise.all([
+    const [allPoints, savedPlaces, odometers] = await Promise.all([
       getLocationPoints(),
       getPlaces(),
+      getTripOdometers(),
     ]);
 
     const byDate = new Map<string, LocationPointRow[]>();
@@ -167,6 +173,21 @@ export async function GET(req: NextRequest) {
       .sort((a, b) => b.totalMinutes - a.totalMinutes)
       .slice(0, 5);
 
+    const trips = odometers.map((odo) => {
+      const pts = allPoints.filter((p) => p.timestamp >= odo.started_at);
+      const stats = computeDailyAnalytics(`trip-${odo.id}`, pts, savedPlaces, 0);
+      return {
+        id: odo.id,
+        label: odo.label,
+        startedAt: odo.started_at,
+        totalKm: stats.totalKm,
+        activeKm: stats.activeKm,
+        movingMinutes: stats.movingMinutes,
+        stopsCount: stats.placesCount,
+        maxSpeedKmh: stats.maxSpeedKmh,
+      };
+    });
+
     const fogHexes = getHexBoundaries(hexCounts);
 
     return NextResponse.json({
@@ -187,6 +208,7 @@ export async function GET(req: NextRequest) {
         last30: last30Summary,
       },
       topPlaces,
+      trips,
       fogHexes,
       places: savedPlaces,
     });

@@ -2,9 +2,9 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import TravelMap from "./TravelMap";
-import AnalyticsSidebar from "./AnalyticsSidebar";
+import AnalyticsSidebar, { type TripOdometer } from "./AnalyticsSidebar";
 import LiveTrackerBar from "./LiveTrackerBar";
-import ImportSyncModal from "./ImportSyncModal";
+import ImportSyncModal, { type SavedPlaceItem } from "./ImportSyncModal";
 import {
   computeDailyAnalytics,
   type DailyAnalytics,
@@ -61,6 +61,8 @@ interface AnalyticsResponse {
     };
   };
   topPlaces: { name: string; totalMinutes: number; visits: number }[];
+  trips?: TripOdometer[];
+  places?: SavedPlaceItem[];
   fogHexes: HexFeature[];
 }
 
@@ -510,6 +512,79 @@ export default function LocoMapDashboard() {
     }
   };
 
+  const handleResetTrip = async (id: "A" | "B") => {
+    if (!window.confirm(`Reset Trip ${id} odometer to 0 km?`)) return;
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    await fetch("/api/trips", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ id, action: "reset" }),
+    });
+    if (selectedDate) fetchAnalytics(selectedDate);
+  };
+
+  const handleRenameTrip = async (id: "A" | "B", currentLabel: string) => {
+    const label = window.prompt(`Rename ${currentLabel}:`, currentLabel);
+    if (!label || !label.trim()) return;
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    await fetch("/api/trips", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ id, action: "rename", label: label.trim() }),
+    });
+    if (selectedDate) fetchAnalytics(selectedDate);
+  };
+
+  const handleSaveCurrentPlace = async (name: string, category: string) => {
+    let coords = livePosition;
+    if (!coords) {
+      coords = await new Promise<{ lat: number; lng: number }>((resolve, reject) => {
+        if (!("geolocation" in navigator)) {
+          reject(new Error("Geolocation is not supported in this browser."));
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(
+          (pos) =>
+            resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+          (err) => reject(new Error(err.message)),
+          { enableHighAccuracy: true, timeout: 10000 }
+        );
+      });
+    }
+
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    const res = await fetch("/api/places", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        name,
+        category,
+        lat: coords.lat,
+        lng: coords.lng,
+        radius_m: 120,
+      }),
+    });
+    if (!res.ok) throw new Error("Failed to save place");
+    if (selectedDate) fetchAnalytics(selectedDate);
+  };
+
+  const handleDeletePlace = async (id: number) => {
+    const headers: HeadersInit = accessToken
+      ? { Authorization: `Bearer ${accessToken}` }
+      : {};
+    await fetch(`/api/places?id=${id}`, { method: "DELETE", headers });
+    if (selectedDate) fetchAnalytics(selectedDate);
+  };
+
   const handleGoogleSignIn = async () => {
     const sb = getSupabaseBrowserClient();
     if (!sb) return;
@@ -630,6 +705,9 @@ export default function LocoMapDashboard() {
           allTime={data?.allTime ?? null}
           periods={data?.periods ?? null}
           topPlaces={data?.topPlaces ?? []}
+          trips={data?.trips ?? []}
+          onResetTrip={handleResetTrip}
+          onRenameTrip={handleRenameTrip}
           onNameStay={handleNameStay}
         />
       </div>
@@ -680,6 +758,9 @@ export default function LocoMapDashboard() {
         onSyncOffline={flushOfflineQueue}
         canInstallPwa={Boolean(deferredInstallPrompt)}
         onInstallPwa={handleInstallPwa}
+        places={data?.places ?? []}
+        onSaveCurrentPlace={handleSaveCurrentPlace}
+        onDeletePlace={handleDeletePlace}
       />
     </div>
   );

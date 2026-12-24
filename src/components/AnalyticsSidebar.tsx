@@ -12,6 +12,8 @@ import {
   Compass,
   Download,
   Leaf,
+  RotateCcw,
+  Pencil,
 } from "lucide-react";
 import type {
   DailyAnalytics,
@@ -53,6 +55,17 @@ interface TopPlace {
   visits: number;
 }
 
+export interface TripOdometer {
+  id: string;
+  label: string;
+  startedAt: number;
+  totalKm: number;
+  activeKm: number;
+  movingMinutes: number;
+  stopsCount: number;
+  maxSpeedKmh: number;
+}
+
 interface AnalyticsSidebarProps {
   selectedDate: string;
   onSelectDate: (date: string) => void;
@@ -61,6 +74,9 @@ interface AnalyticsSidebarProps {
   allTime: AllTimeStats | null;
   periods: { last7: PeriodSummary; last30: PeriodSummary } | null;
   topPlaces: TopPlace[];
+  trips: TripOdometer[];
+  onResetTrip: (id: "A" | "B") => void;
+  onRenameTrip: (id: "A" | "B", currentLabel: string) => void;
   onNameStay: (stay: StaySegment) => void;
 }
 
@@ -129,6 +145,9 @@ export default function AnalyticsSidebar({
   allTime,
   periods,
   topPlaces,
+  trips,
+  onResetTrip,
+  onRenameTrip,
   onNameStay,
 }: AnalyticsSidebarProps) {
   const dateInputRef = useRef<HTMLInputElement | null>(null);
@@ -541,8 +560,63 @@ export default function AnalyticsSidebar({
         ) : (
           /* Insights & Top Places Tab */
           <div className="space-y-5">
+            {/* Trip A / Trip B Odometers */}
+            {trips.length > 0 && (
+              <div>
+                <div className="mb-2.5 flex items-center justify-between text-[11px]">
+                  <span className="font-medium text-zinc-300">
+                    Trip Odometers
+                  </span>
+                  <span className="text-zinc-500">Resettable</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {trips.map((trip) => (
+                    <div
+                      key={trip.id}
+                      className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-3"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <button
+                          onClick={() =>
+                            onRenameTrip(
+                              trip.id === "B" ? "B" : "A",
+                              trip.label
+                            )
+                          }
+                          className="flex items-center gap-1 truncate text-[11px] font-medium text-zinc-300 hover:text-white"
+                          title="Rename trip"
+                        >
+                          <span className="truncate">{trip.label}</span>
+                          <Pencil className="h-2.5 w-2.5 shrink-0 text-zinc-500" />
+                        </button>
+                        <button
+                          onClick={() =>
+                            onResetTrip(trip.id === "B" ? "B" : "A")
+                          }
+                          className="rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-rose-300 transition"
+                          title={`Reset ${trip.label}`}
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                        </button>
+                      </div>
+                      <div className="mt-1 flex items-baseline gap-1">
+                        <span className="text-xl font-semibold text-white tabular-nums">
+                          {trip.totalKm}
+                        </span>
+                        <span className="text-[11px] text-zinc-400">km</span>
+                      </div>
+                      <div className="mt-1 text-[10px] text-zinc-500 tabular-nums">
+                        {formatDuration(trip.movingMinutes)} · {trip.stopsCount}{" "}
+                        stops
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Period Switcher */}
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between border-t border-white/[0.06] pt-4">
               <span className="text-xs font-medium text-zinc-300">
                 Travel Rollup
               </span>

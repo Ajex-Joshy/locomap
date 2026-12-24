@@ -11,7 +11,17 @@ import {
   Radio,
   Download,
   RefreshCw,
+  MapPin,
+  Plus,
 } from "lucide-react";
+
+export interface SavedPlaceItem {
+  id: number;
+  name: string;
+  category: string;
+  lat: number;
+  lng: number;
+}
 
 interface ImportSyncModalProps {
   isOpen: boolean;
@@ -25,6 +35,9 @@ interface ImportSyncModalProps {
   onSyncOffline: () => Promise<void>;
   canInstallPwa: boolean;
   onInstallPwa: () => void;
+  places: SavedPlaceItem[];
+  onSaveCurrentPlace: (name: string, category: string) => Promise<void>;
+  onDeletePlace: (id: number) => Promise<void>;
 }
 
 export default function ImportSyncModal({
@@ -39,10 +52,15 @@ export default function ImportSyncModal({
   onSyncOffline,
   canInstallPwa,
   onInstallPwa,
+  places,
+  onSaveCurrentPlace,
+  onDeletePlace,
 }: ImportSyncModalProps) {
   const [status, setStatus] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [showAddPlace, setShowAddPlace] = useState(false);
+  const [customPlaceName, setCustomPlaceName] = useState("");
 
   if (!isOpen) return null;
 
@@ -174,6 +192,139 @@ export default function ImportSyncModal({
               </div>
             </div>
           )}
+
+          {/* Saved Places Manager */}
+          <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
+                  <MapPin className="h-3.5 w-3.5 text-emerald-400" />
+                  Saved Places ({places.length})
+                </div>
+                <p className="mt-0.5 text-[11px] text-zinc-400">
+                  Mark your current spot as Home, Office, or a custom place.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddPlace((v) => !v)}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-zinc-950 hover:bg-emerald-400 transition"
+                title="Mark current location"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </div>
+
+            {showAddPlace && (
+              <div className="mt-3 space-y-2 border-t border-white/[0.06] pt-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { name: "Home", cat: "home" },
+                    { name: "Office", cat: "work" },
+                    { name: "Gym", cat: "fitness" },
+                    { name: "Cafe", cat: "cafe" },
+                  ].map((preset) => (
+                    <button
+                      key={preset.name}
+                      type="button"
+                      disabled={loading}
+                      onClick={async () => {
+                        setLoading(true);
+                        setStatus(null);
+                        try {
+                          await onSaveCurrentPlace(preset.name, preset.cat);
+                          setStatus(`Saved current location as "${preset.name}".`);
+                          setShowAddPlace(false);
+                        } catch (err) {
+                          setStatus(
+                            err instanceof Error
+                              ? err.message
+                              : "Could not get current location"
+                          );
+                        } finally {
+                          setLoading(false);
+                        }
+                      }}
+                      className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-emerald-400/50 hover:text-emerald-300 transition"
+                    >
+                      + {preset.name}
+                    </button>
+                  ))}
+                </div>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!customPlaceName.trim()) return;
+                    setLoading(true);
+                    setStatus(null);
+                    try {
+                      await onSaveCurrentPlace(
+                        customPlaceName.trim(),
+                        "custom"
+                      );
+                      setStatus(
+                        `Saved current location as "${customPlaceName.trim()}".`
+                      );
+                      setCustomPlaceName("");
+                      setShowAddPlace(false);
+                    } catch (err) {
+                      setStatus(
+                        err instanceof Error
+                          ? err.message
+                          : "Could not get current location"
+                      );
+                    } finally {
+                      setLoading(false);
+                    }
+                  }}
+                  className="flex gap-1.5"
+                >
+                  <input
+                    type="text"
+                    value={customPlaceName}
+                    onChange={(e) => setCustomPlaceName(e.target.value)}
+                    placeholder="Custom place name..."
+                    className="flex-1 rounded-lg border border-white/10 bg-zinc-950 px-2.5 py-1 text-xs text-white outline-none focus:border-emerald-400"
+                  />
+                  <button
+                    type="submit"
+                    disabled={loading || !customPlaceName.trim()}
+                    className="rounded-lg bg-emerald-500 px-3 py-1 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
+                  >
+                    Save
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {places.length > 0 && (
+              <div className="mt-3 max-h-32 space-y-1.5 overflow-y-auto border-t border-white/[0.06] pt-2.5">
+                {places.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-xs"
+                  >
+                    <div>
+                      <span className="font-medium text-zinc-200">{p.name}</span>
+                      <span className="ml-2 text-[10px] text-zinc-500">
+                        {p.lat.toFixed(4)}, {p.lng.toFixed(4)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await onDeletePlace(p.id);
+                      }}
+                      className="rounded p-1 text-zinc-500 hover:text-rose-400 transition"
+                      title={`Delete ${p.name}`}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           {/* Install PWA */}
           <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5">
