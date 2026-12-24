@@ -1,4 +1,5 @@
 {
+  "id": "/",
   "name": "LocoMap — Personal Travel Analytics",
   "short_name": "LocoMap",
   "description": "Personal location tracking, H3 fog-of-war exploration, and daily travel analytics.",
@@ -13,13 +14,19 @@
       "src": "/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
       "src": "/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
