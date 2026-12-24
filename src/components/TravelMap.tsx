@@ -42,6 +42,7 @@ export default function TravelMap({
   const liveMarkerRef = useRef<maplibregl.Marker | null>(null);
   const replayMarkerRef = useRef<maplibregl.Marker | null>(null);
   const isMapLoadedRef = useRef(false);
+  const lastFittedKeyRef = useRef<string>("");
 
   // Initialize MapLibre once
   useEffect(() => {
@@ -264,8 +265,10 @@ export default function TravelMap({
         }
       }
 
-      // Fit bounds only when not actively scrubbing replay
-      if (hasBounds && replayTime == null) {
+      // Fit bounds only on first load of a day's segments (not on every 10s live refresh)
+      const fitKey = `${segments[0]?.id ?? "empty"}-${segments.length}`;
+      if (hasBounds && replayTime == null && lastFittedKeyRef.current !== fitKey) {
+        lastFittedKeyRef.current = fitKey;
         map.fitBounds(bounds, { padding: 70, maxZoom: 14.5, duration: 700 });
       }
 

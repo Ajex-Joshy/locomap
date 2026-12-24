@@ -162,6 +162,20 @@ export default function LocoMapDashboard() {
     setReplayProgress(0);
   }, [selectedDate, authState, fetchAnalytics]);
 
+  // Auto-refresh today's travel every 10s while tab is visible (for OwnTracks live trail)
+  useEffect(() => {
+    if (authState !== "authenticated" || !selectedDate) return;
+    if (selectedDate !== getTodayLocalDate()) return;
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        fetchAnalytics(selectedDate);
+      }
+    }, 10_000);
+
+    return () => clearInterval(interval);
+  }, [selectedDate, authState, fetchAnalytics]);
+
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
