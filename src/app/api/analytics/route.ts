@@ -4,8 +4,6 @@ import {
   computeDailyAnalytics,
   computeH3Index,
   getHexBoundaries,
-  haversineKm,
-  filterCleanPoints,
 } from "@/lib/geo";
 import { isRequestAuthorized } from "@/lib/auth";
 
@@ -44,35 +42,120 @@ export async function GET(req: NextRequest) {
     }
 
     const dayPoints = byDate.get(requestedDate) || [];
-    const daily = computeDailyAnalytics(requestedDate, dayPoints, savedPlaces);
+    const daily = computeDailyAnalytics(
+      requestedDate,
+      dayPoints,
+      savedPlaces,
+      tzOffsetMin
+    );
 
     const availableDates = Array.from(byDate.keys()).sort();
     const recentDates = availableDates.slice(-14);
-    const recentDays = recentDates.map((d) => {
-      const pts = filterCleanPoints(byDate.get(d) || []);
-      let km = 0;
-      for (let i = 1; i < pts.length; i++) {
-        km += haversineKm(pts[i - 1].lat, pts[i - 1].lng, pts[i].lat, pts[i].lng);
-      }
-      return {
-        date: d,
-        totalKm: Number(km.toFixed(2)),
-        pointCount: pts.length,
-      };
-    });
 
     let allTimeKm = 0;
-    for (const [, pts] of byDate.entries()) {
-      const clean = filterCleanPoints(pts);
-      for (let i = 1; i < clean.length; i++) {
-        allTimeKm += haversineKm(
-          clean[i - 1].lat,
-          clean[i - 1].lng,
-          clean[i].lat,
-          clean[i].lng
-        );
+    let allTimeActiveKm = 0;
+    let allTimeMovingMin = 0;
+    let allTimeCo2Saved = 0;
+
+    const dailyStatsList: {
+      date: string;
+      totalKm: number;
+      activeKm: number;
+      movingMinutes: number;
+      co2SavedKg: number;
+      pointCount: number;
+    }[] = [];
+
+    const placeTotals = new Map<
+      string,
+      { name: string; totalMinutes: number; visits: number }
+    >();
+
+    for (const d of availableDates) {
+      const stats =
+        d === requestedDate
+          ? daily
+          : computeDailyAnalytics(
+              d,
+              byDate.get(d) || [],
+              savedPlaces,
+              tzOffsetMin
+            );
+      allTimeKm += stats.totalKm;
+      allTimeActiveKm += stats.activeKm;
+      allTimeMovingMin += stats.movingMinutes;
+      allTimeCo2Saved += stats.co2SavedKg;
+
+      dailyStatsList.push({
+        date: d,
+        totalKm: stats.totalKm,
+        activeKm: stats.activeKm,
+        movingMinutes: stats.movingMinutes,
+        co2SavedKg: stats.co2SavedKg,
+        pointCount: stats.pointCount,
+      });
+
+      for (const seg of stats.segments) {
+        if (seg.type === "stay" && seg.placeName) {
+          const prev = placeTotals.get(seg.placeName) || {
+            name: seg.placeName,
+            totalMinutes: 0,
+            visits: 0,
+          };
+          prev.totalMinutes += seg.durationMinutes;
+          prev.visits += 1;
+          placeTotals.set(seg.placeName, prev);
+        }
       }
     }
+
+    const recentDays = recentDates.map((d) => {
+      const found = dailyStatsList.find((x) => x.date === d);
+      return (
+        found || {
+          date: d,
+          totalKm: 0,
+          activeKm: 0,
+          movingMinutes: 0,
+          co2SavedKg: 0,
+          pointCount: 0,
+        }
+      );
+    });
+
+    const summarizeWindow = (days: typeof dailyStatsList) => {
+      const totalKm = Number(
+        days.reduce((s, x) => s + x.totalKm, 0).toFixed(2)
+      );
+      const activeKm = Number(
+        days.reduce((s, x) => s + x.activeKm, 0).toFixed(2)
+      );
+      const movingMinutes = days.reduce((s, x) => s + x.movingMinutes, 0);
+      const co2SavedKg = Number(
+        days.reduce((s, x) => s + x.co2SavedKg, 0).toFixed(2)
+      );
+      const avgDailyKm =
+        days.length > 0 ? Number((totalKm / days.length).toFixed(1)) : 0;
+      return { totalKm, activeKm, movingMinutes, co2SavedKg, avgDailyKm };
+    };
+
+    const last7 = dailyStatsList.slice(-7);
+    const prev7 = dailyStatsList.slice(-14, -7);
+    const last7Summary = summarizeWindow(last7);
+    const prev7Summary = summarizeWindow(prev7);
+    const deltaPctVsPrev7 =
+      prev7Summary.totalKm > 0
+        ? Math.round(
+            ((last7Summary.totalKm - prev7Summary.totalKm) /
+              prev7Summary.totalKm) *
+              100
+          )
+        : null;
+
+    const last30Summary = summarizeWindow(dailyStatsList.slice(-30));
+    const topPlaces = Array.from(placeTotals.values())
+      .sort((a, b) => b.totalMinutes - a.totalMinutes)
+      .slice(0, 5);
 
     const fogHexes = getHexBoundaries(hexCounts);
 
@@ -82,10 +165,18 @@ export async function GET(req: NextRequest) {
       availableDates,
       allTime: {
         totalKm: Number(allTimeKm.toFixed(2)),
+        activeKm: Number(allTimeActiveKm.toFixed(2)),
+        movingMinutes: allTimeMovingMin,
+        co2SavedKg: Number(allTimeCo2Saved.toFixed(2)),
         totalPoints: allPoints.length,
         totalDays: byDate.size,
         totalUniqueHexes: hexCounts.size,
       },
+      periods: {
+        last7: { ...last7Summary, deltaPctVsPrev7 },
+        last30: last30Summary,
+      },
+      topPlaces,
       fogHexes,
       places: savedPlaces,
     });

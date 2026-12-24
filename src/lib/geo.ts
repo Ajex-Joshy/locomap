@@ -60,6 +60,9 @@ export interface DailyAnalytics {
   furthestFromStartKm: number;
   uniqueHexes: number;
   kmByMode: Record<TransportMode, number>;
+  hourlyKm: number[]; // 24 buckets in user's local hour
+  activeKm: number;
+  co2SavedKg: number;
   segments: TimelineSegment[];
   storySummary: string;
   pointCount: number;
@@ -132,24 +135,40 @@ export function inferTransportMode(
 }
 
 /**
- * Filters out low-accuracy points (>150m) and unrealistic GPS teleport spikes (>350 km/h).
+ * Filters out low-accuracy points (>80m), unrealistic GPS teleport spikes (>350 km/h),
+ * and high-frequency indoor micro-jitter (<10m within 45s while stationary).
  */
 export function filterCleanPoints(points: RawPoint[]): RawPoint[] {
   const sorted = [...points].sort((a, b) => a.timestamp - b.timestamp);
   const cleaned: RawPoint[] = [];
 
-  for (const pt of sorted) {
-    if (pt.accuracy != null && pt.accuracy > 150) continue;
+  for (let idx = 0; idx < sorted.length; idx++) {
+    const pt = sorted[idx];
+    if (pt.accuracy != null && pt.accuracy > 80) continue;
+
     if (cleaned.length > 0) {
       const prev = cleaned[cleaned.length - 1];
-      const dtHours = (pt.timestamp - prev.timestamp) / 3_600_000;
+      if (pt.timestamp === prev.timestamp) continue;
+
+      const dtMs = pt.timestamp - prev.timestamp;
+      const dtHours = dtMs / 3_600_000;
       const distKm = haversineKm(prev.lat, prev.lng, pt.lat, pt.lng);
-      if (dtHours > 0 && distKm / dtHours > 350 && distKm > 0.5) {
+
+      if (dtHours > 0 && distKm / dtHours > 350 && distKm > 0.3) {
         // Likely GPS jump/teleport
         continue;
       }
-      // Deduplicate exact same timestamp
-      if (pt.timestamp === prev.timestamp) continue;
+
+      // Suppress redundant indoor micro-jitter while keeping periodic heartbeats
+      const isLastPoint = idx === sorted.length - 1;
+      if (
+        !isLastPoint &&
+        distKm < 0.01 &&
+        dtMs < 45_000 &&
+        (pt.speed == null || pt.speed < 0.5)
+      ) {
+        continue;
+      }
     }
     cleaned.push(pt);
   }
@@ -257,34 +276,60 @@ export function segmentDayTimeline(
   };
 
   while (i < points.length) {
+    let sumLat = points[i].lat;
+    let sumLng = points[i].lng;
+    let count = 1;
+    let lastValidIdx = i;
     let j = i + 1;
+
     while (j < points.length) {
+      const centroidLat = sumLat / count;
+      const centroidLng = sumLng / count;
       const dist = haversineKm(
-        points[i].lat,
-        points[i].lng,
+        centroidLat,
+        centroidLng,
         points[j].lat,
         points[j].lng
       );
-      if (dist > STAY_RADIUS_KM) break;
-      j++;
+
+      if (dist <= STAY_RADIUS_KM) {
+        sumLat += points[j].lat;
+        sumLng += points[j].lng;
+        count++;
+        lastValidIdx = j;
+        j++;
+        continue;
+      }
+
+      // Tolerate a single noisy GPS spike if the next ping returns within 80m of centroid
+      if (
+        j + 1 < points.length &&
+        points[j + 1].timestamp - points[j].timestamp <= 120_000
+      ) {
+        const nextDist = haversineKm(
+          centroidLat,
+          centroidLng,
+          points[j + 1].lat,
+          points[j + 1].lng
+        );
+        if (nextDist <= STAY_RADIUS_KM) {
+          j++;
+          continue;
+        }
+      }
+      break;
     }
 
-    const clusterDuration = points[j - 1].timestamp - points[i].timestamp;
-    if (clusterDuration >= MIN_STAY_MS && j - i >= 2) {
+    const clusterDuration = points[lastValidIdx].timestamp - points[i].timestamp;
+    if (clusterDuration >= MIN_STAY_MS && count >= 2) {
       // Connect last journey point to stay start for seamless line
       if (journeyBuffer.length > 0) {
         journeyBuffer.push(points[i]);
         flushJourney();
       }
 
-      let sumLat = 0;
-      let sumLng = 0;
-      for (let k = i; k < j; k++) {
-        sumLat += points[k].lat;
-        sumLng += points[k].lng;
-      }
-      const centerLat = sumLat / (j - i);
-      const centerLng = sumLng / (j - i);
+      const centerLat = sumLat / count;
+      const centerLng = sumLng / count;
       const matched = matchSavedPlace(centerLat, centerLng, savedPlaces);
 
       segments.push({
@@ -293,15 +338,15 @@ export function segmentDayTimeline(
         lat: Number(centerLat.toFixed(6)),
         lng: Number(centerLng.toFixed(6)),
         startTime: points[i].timestamp,
-        endTime: points[j - 1].timestamp,
+        endTime: points[lastValidIdx].timestamp,
         durationMinutes: Math.round(clusterDuration / 60_000),
-        pointCount: j - i,
+        pointCount: count,
         placeName: matched?.name,
         placeCategory: matched?.category,
       });
 
       // Next journey can start from the last point of this stay
-      journeyBuffer.push(points[j - 1]);
+      journeyBuffer.push(points[lastValidIdx]);
       i = j;
     } else {
       journeyBuffer.push(points[i]);
@@ -316,7 +361,8 @@ export function segmentDayTimeline(
 export function computeDailyAnalytics(
   date: string,
   rawPoints: RawPoint[],
-  savedPlaces: NamedPlace[] = []
+  savedPlaces: NamedPlace[] = [],
+  tzOffsetMin = 0
 ): DailyAnalytics {
   const points = filterCleanPoints(rawPoints);
   const segments = segmentDayTimeline(points, savedPlaces);
@@ -335,6 +381,7 @@ export function computeDailyAnalytics(
   let placesCount = 0;
   let tripsCount = 0;
   let maxSpeedKmh = 0;
+  const hourlyKm = new Array<number>(24).fill(0);
 
   for (const seg of segments) {
     if (seg.type === "stay") {
@@ -348,18 +395,15 @@ export function computeDailyAnalytics(
         (kmByMode[seg.mode] + seg.distanceKm).toFixed(2)
       );
       if (seg.maxSpeedKmh > maxSpeedKmh) maxSpeedKmh = seg.maxSpeedKmh;
-    }
-  }
 
-  // Fallback if points exist but no segmented journey reached threshold
-  if (totalKm === 0 && points.length >= 2) {
-    for (let k = 1; k < points.length; k++) {
-      totalKm += haversineKm(
-        points[k - 1].lat,
-        points[k - 1].lng,
-        points[k].lat,
-        points[k].lng
-      );
+      // Attribute each point-to-point sub-segment to its local hour
+      for (let k = 1; k < seg.points.length; k++) {
+        const p1 = seg.points[k - 1];
+        const p2 = seg.points[k];
+        const dKm = haversineKm(p1.lat, p1.lng, p2.lat, p2.lng);
+        const localHour = new Date(p2.timestamp - tzOffsetMin * 60_000).getUTCHours();
+        hourlyKm[localHour] = Number((hourlyKm[localHour] + dKm).toFixed(2));
+      }
     }
   }
 
@@ -375,6 +419,10 @@ export function computeDailyAnalytics(
   }
 
   totalKm = Number(totalKm.toFixed(2));
+  const activeKm = Number(
+    (kmByMode.walking + kmByMode.cycling).toFixed(2)
+  );
+  const co2SavedKg = Number((activeKm * 0.171).toFixed(2));
   furthestFromStartKm = Number(furthestFromStartKm.toFixed(2));
   maxSpeedKmh = Number(maxSpeedKmh.toFixed(1));
 
@@ -400,6 +448,9 @@ export function computeDailyAnalytics(
     furthestFromStartKm,
     uniqueHexes: hexSet.size,
     kmByMode,
+    hourlyKm,
+    activeKm,
+    co2SavedKg,
     segments,
     storySummary,
     pointCount: points.length,

@@ -11,14 +11,42 @@ import { BarChart3, Compass, Map as MapIcon } from "lucide-react";
 
 interface AnalyticsResponse {
   daily: DailyAnalytics;
-  recentDays: { date: string; totalKm: number; pointCount: number }[];
+  recentDays: {
+    date: string;
+    totalKm: number;
+    activeKm: number;
+    movingMinutes: number;
+    co2SavedKg: number;
+    pointCount: number;
+  }[];
   availableDates: string[];
   allTime: {
     totalKm: number;
+    activeKm: number;
+    movingMinutes: number;
+    co2SavedKg: number;
     totalPoints: number;
     totalDays: number;
     totalUniqueHexes: number;
   };
+  periods: {
+    last7: {
+      totalKm: number;
+      activeKm: number;
+      movingMinutes: number;
+      co2SavedKg: number;
+      avgDailyKm: number;
+      deltaPctVsPrev7: number | null;
+    };
+    last30: {
+      totalKm: number;
+      activeKm: number;
+      movingMinutes: number;
+      co2SavedKg: number;
+      avgDailyKm: number;
+    };
+  };
+  topPlaces: { name: string; totalMinutes: number; visits: number }[];
   fogHexes: HexFeature[];
 }
 
@@ -489,6 +517,8 @@ export default function LocoMapDashboard() {
           daily={data?.daily ?? null}
           recentDays={data?.recentDays ?? []}
           allTime={data?.allTime ?? null}
+          periods={data?.periods ?? null}
+          topPlaces={data?.topPlaces ?? []}
           onNameStay={handleNameStay}
         />
       </div>
