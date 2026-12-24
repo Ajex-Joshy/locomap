@@ -360,7 +360,59 @@ export function segmentDayTimeline(
   }
 
   flushJourney();
-  return segments;
+
+  // Merge consecutive stays at the same place (or within 120m) separated only by
+  // a brief GPS-wander loop (<0.25 km or <4 min).
+  const merged: TimelineSegment[] = [];
+  for (const seg of segments) {
+    const prev = merged[merged.length - 1];
+    const prevPrev = merged.length >= 2 ? merged[merged.length - 2] : null;
+
+    if (seg.type === "stay" && prev?.type === "stay") {
+      const sameNamed =
+        seg.isCustomPlace &&
+        prev.isCustomPlace &&
+        seg.placeName === prev.placeName;
+      const closeEnough =
+        haversineKm(prev.lat, prev.lng, seg.lat, seg.lng) <= 0.12;
+      if (sameNamed || closeEnough) {
+        prev.endTime = seg.endTime;
+        prev.durationMinutes = Math.round(
+          (prev.endTime - prev.startTime) / 60_000
+        );
+        prev.pointCount += seg.pointCount;
+        continue;
+      }
+    }
+
+    if (
+      seg.type === "stay" &&
+      prev?.type === "journey" &&
+      prevPrev?.type === "stay" &&
+      prev.distanceKm < 0.25 &&
+      prev.durationMinutes < 4
+    ) {
+      const sameNamed =
+        seg.isCustomPlace &&
+        prevPrev.isCustomPlace &&
+        seg.placeName === prevPrev.placeName;
+      const closeEnough =
+        haversineKm(prevPrev.lat, prevPrev.lng, seg.lat, seg.lng) <= 0.12;
+      if (sameNamed || closeEnough) {
+        merged.pop(); // drop the tiny jitter journey
+        prevPrev.endTime = seg.endTime;
+        prevPrev.durationMinutes = Math.round(
+          (prevPrev.endTime - prevPrev.startTime) / 60_000
+        );
+        prevPrev.pointCount += seg.pointCount;
+        continue;
+      }
+    }
+
+    merged.push(seg);
+  }
+
+  return merged;
 }
 
 export function computeDailyAnalytics(
