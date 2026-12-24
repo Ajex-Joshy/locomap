@@ -9,6 +9,7 @@ import AnalyticsSidebar, {
 import LiveTrackerBar from "./LiveTrackerBar";
 import ImportSyncModal, { type SavedPlaceItem } from "./ImportSyncModal";
 import ActionModal, { type ActionModalConfig } from "./ActionModal";
+import SpeedometerGauge from "./SpeedometerGauge";
 import {
   computeDailyAnalytics,
   type DailyAnalytics,
@@ -25,6 +26,7 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const RECORD_PREF_KEY = "locomap_record_enabled";
+const SPEEDOMETER_PREF_KEY = "locomap_speedometer_enabled";
 const OFFLINE_QUEUE_KEY = "locomap_offline_queue";
 
 interface AnalyticsResponse {
@@ -98,6 +100,9 @@ export default function LocoMapDashboard() {
 
   // Live GPS tracking & offline queue state
   const [isTracking, setIsTracking] = useState(false);
+  const [showSpeedometer, setShowSpeedometer] = useState(true);
+  const [liveSpeedKmh, setLiveSpeedKmh] = useState(0);
+  const [isStandalonePwa, setIsStandalonePwa] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
   const [offlineQueue, setOfflineQueue] = useState<RawPoint[]>([]);
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
@@ -240,10 +245,15 @@ export default function LocoMapDashboard() {
     }
   };
 
-  // Load offline queue, online listeners, and PWA install prompt
+  // Load offline queue, speedometer pref, online listeners, and PWA install prompt
   useEffect(() => {
     setIsOnline(navigator.onLine);
+    setIsStandalonePwa(
+      window.matchMedia("(display-mode: standalone)").matches
+    );
     try {
+      const speedPref = localStorage.getItem(SPEEDOMETER_PREF_KEY);
+      if (speedPref === "false") setShowSpeedometer(false);
       const saved = localStorage.getItem(OFFLINE_QUEUE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
@@ -371,6 +381,9 @@ export default function LocoMapDashboard() {
         const { latitude, longitude, accuracy, altitude, speed, heading } =
           pos.coords;
         setLivePosition({ lat: latitude, lng: longitude, accuracy });
+        if (speed != null && (accuracy == null || accuracy <= 40)) {
+          setLiveSpeedKmh(Math.max(0, Math.round(speed * 3.6)));
+        }
 
         const pointPayload: RawPoint = {
           lat: latitude,
@@ -438,6 +451,40 @@ export default function LocoMapDashboard() {
       startTracking();
     }
   }, [isTracking, stopTracking, startTracking]);
+
+  const handleToggleSpeedometer = () => {
+    setShowSpeedometer((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SPEEDOMETER_PREF_KEY, String(next));
+      } catch {
+        // ignore
+      }
+      if (!next) setLiveSpeedKmh(0);
+      return next;
+    });
+  };
+
+  // Watch GPS speed when Live Speedometer is ON (even if database recording is OFF)
+  useEffect(() => {
+    if (authState !== "authenticated" || !showSpeedometer || isTracking) {
+      return;
+    }
+    if (!("geolocation" in navigator)) return;
+
+    const id = navigator.geolocation.watchPosition(
+      (pos) => {
+        const { latitude, longitude, accuracy, speed } = pos.coords;
+        setLivePosition({ lat: latitude, lng: longitude, accuracy });
+        if (speed != null && (accuracy == null || accuracy <= 40)) {
+          setLiveSpeedKmh(Math.max(0, Math.round(speed * 3.6)));
+        }
+      },
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 }
+    );
+    return () => navigator.geolocation.clearWatch(id);
+  }, [authState, showSpeedometer, isTracking]);
 
   // Auto-resume recording if it was turned ON before page refresh
   useEffect(() => {
@@ -754,6 +801,9 @@ export default function LocoMapDashboard() {
         onSignOut={supabaseEnabled ? handleSignOut : undefined}
       />
 
+      {/* Live Round Speedometer (auto-shows when moving > 2 km/h) */}
+      {showSpeedometer && <SpeedometerGauge speedKmh={liveSpeedKmh} />}
+
       {/* Mobile Bottom Tab Switcher */}
       <nav className="fixed inset-x-0 bottom-0 z-30 flex h-14 border-t border-white/[0.08] bg-zinc-950/90 backdrop-blur-xl lg:hidden">
         <button
@@ -783,10 +833,13 @@ export default function LocoMapDashboard() {
         accessToken={accessToken}
         isTracking={isTracking}
         onToggleTracking={handleToggleTracking}
+        showSpeedometer={showSpeedometer}
+        onToggleSpeedometer={handleToggleSpeedometer}
         pointsLoggedSession={pointsLoggedSession}
         offlineCount={offlineQueue.length}
         onSyncOffline={flushOfflineQueue}
         canInstallPwa={Boolean(deferredInstallPrompt)}
+        isStandalonePwa={isStandalonePwa}
         onInstallPwa={handleInstallPwa}
         places={data?.places ?? []}
         onSaveCurrentPlace={handleSaveCurrentPlace}

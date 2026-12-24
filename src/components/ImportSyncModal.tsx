@@ -13,6 +13,7 @@ import {
   RefreshCw,
   MapPin,
   Plus,
+  Gauge,
 } from "lucide-react";
 
 export interface SavedPlaceItem {
@@ -30,10 +31,13 @@ interface ImportSyncModalProps {
   accessToken?: string | null;
   isTracking: boolean;
   onToggleTracking: () => void;
+  showSpeedometer: boolean;
+  onToggleSpeedometer: () => void;
   pointsLoggedSession: number;
   offlineCount: number;
   onSyncOffline: () => Promise<void>;
   canInstallPwa: boolean;
+  isStandalonePwa: boolean;
   onInstallPwa: () => void;
   places: SavedPlaceItem[];
   onSaveCurrentPlace: (name: string, category: string) => Promise<void>;
@@ -47,10 +51,13 @@ export default function ImportSyncModal({
   accessToken,
   isTracking,
   onToggleTracking,
+  showSpeedometer,
+  onToggleSpeedometer,
   pointsLoggedSession,
   offlineCount,
   onSyncOffline,
   canInstallPwa,
+  isStandalonePwa,
   onInstallPwa,
   places,
   onSaveCurrentPlace,
@@ -164,6 +171,40 @@ export default function ImportSyncModal({
                 <span
                   className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
                     isTracking ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          {/* Live Speedometer Toggle */}
+          <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
+                  <Gauge
+                    className={`h-3.5 w-3.5 ${
+                      showSpeedometer ? "text-amber-400" : "text-zinc-400"
+                    }`}
+                  />
+                  Live Speedometer
+                </div>
+                <p className="mt-0.5 text-[11px] text-zinc-400">
+                  Auto-shows a round km/h gauge on the map while moving.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onToggleSpeedometer}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                  showSpeedometer ? "bg-amber-500" : "bg-zinc-700"
+                }`}
+                role="switch"
+                aria-checked={showSpeedometer}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                    showSpeedometer ? "translate-x-5" : "translate-x-0"
                   }`}
                 />
               </button>
@@ -335,17 +376,35 @@ export default function ImportSyncModal({
                   Install as App (PWA)
                 </div>
                 <p className="mt-0.5 text-[11px] text-zinc-400">
-                  {canInstallPwa
-                    ? "Install LocoMap directly onto your home screen."
-                    : "In Chrome: Menu → Install app. On iPhone Safari: Share → Add to Home Screen."}
+                  {isStandalonePwa
+                    ? "Running as an installed app."
+                    : canInstallPwa
+                      ? "Install LocoMap directly onto your home screen."
+                      : "Open in Chrome (not Incognito) → tap ⋮ → scroll down to Add to Home screen."}
                 </p>
               </div>
-              {canInstallPwa && (
+              {isStandalonePwa ? (
+                <span className="shrink-0 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-300">
+                  Installed
+                </span>
+              ) : canInstallPwa ? (
                 <button
                   onClick={onInstallPwa}
                   className="shrink-0 rounded-full bg-white px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 transition"
                 >
                   Install
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setStatus(
+                      "To install: open https://locomap.ajexjoshy.com in Chrome (not Incognito or an in-app browser), tap the ⋮ menu, and scroll down below Translate to tap 'Add to Home screen' or 'Install app'."
+                    )
+                  }
+                  className="shrink-0 rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-[11px] font-medium text-zinc-200 hover:bg-white/10 transition"
+                >
+                  How
                 </button>
               )}
             </div>
