@@ -13,6 +13,7 @@ import type {
 
 interface TravelMapProps {
   segments: TimelineSegment[];
+  offlinePoints?: { lat: number; lng: number; timestamp: number }[];
   fogHexes: HexFeature[];
   showFog: boolean;
   livePosition: { lat: number; lng: number; accuracy?: number } | null;
@@ -30,6 +31,7 @@ const MODE_COLORS: Record<TransportMode, string> = {
 
 export default function TravelMap({
   segments,
+  offlinePoints = [],
   fogHexes,
   showFog,
   livePosition,
@@ -143,6 +145,42 @@ export default function TravelMap({
           "line-opacity": 0.95,
         },
       });
+
+      map.addSource("offline-route", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      });
+
+      map.addLayer({
+        id: "offline-route-glow",
+        type: "line",
+        source: "offline-route",
+        layout: {
+          "line-join": "round",
+          "line-cap": "round",
+        },
+        paint: {
+          "line-color": "#fb7185",
+          "line-width": 8,
+          "line-opacity": 0.25,
+        },
+      });
+
+      map.addLayer({
+        id: "offline-route-line",
+        type: "line",
+        source: "offline-route",
+        layout: {
+          "line-join": "round",
+          "line-cap": "round",
+        },
+        paint: {
+          "line-color": "#fb7185",
+          "line-width": 3.5,
+          "line-dasharray": [2, 1.5],
+          "line-opacity": 0.95,
+        },
+      });
     });
 
     mapRef.current = map;
@@ -232,6 +270,29 @@ export default function TravelMap({
         });
       }
 
+      // Update offline route GeoJSON (distinct rose/coral dashed line)
+      const offlineSrc = map.getSource("offline-route") as
+        | maplibregl.GeoJSONSource
+        | undefined;
+      if (offlineSrc) {
+        offlineSrc.setData({
+          type: "FeatureCollection",
+          features:
+            offlinePoints.length >= 2
+              ? [
+                  {
+                    type: "Feature",
+                    properties: {},
+                    geometry: {
+                      type: "LineString",
+                      coordinates: offlinePoints.map((p) => [p.lng, p.lat]),
+                    },
+                  },
+                ]
+              : [],
+        });
+      }
+
       // Clear & re-add stay markers
       for (const m of stayMarkersRef.current) m.remove();
       stayMarkersRef.current = [];
@@ -313,7 +374,7 @@ export default function TravelMap({
     } else {
       map.once("load", updateData);
     }
-  }, [segments, replayTime, onSelectStay]);
+  }, [segments, offlinePoints, replayTime, onSelectStay]);
 
   // Live position marker
   useEffect(() => {
@@ -362,6 +423,9 @@ export default function TravelMap({
         </span>
         <span className="flex items-center gap-1.5">
           <span className="h-1.5 w-1.5 rounded-full bg-purple-400" /> Transit
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="h-1.5 w-1.5 rounded-full bg-rose-400" /> Offline
         </span>
       </div>
     </div>

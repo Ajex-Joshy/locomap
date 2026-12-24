@@ -17,6 +17,10 @@ export const metadata: Metadata = {
   description:
     "Self-hosted PWA for personal location tracking, H3 fog-of-war exploration, and daily travel analytics.",
   manifest: "/manifest.json",
+  icons: {
+    icon: "/icon-192.png",
+    apple: "/icon-192.png",
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",

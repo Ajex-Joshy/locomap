@@ -1,17 +1,24 @@
 {
   "name": "LocoMap — Personal Travel Analytics",
   "short_name": "LocoMap",
-  "description": "Self-hosted PWA for personal location tracking, H3 fog-of-war exploration, and daily travel analytics.",
+  "description": "Personal location tracking, H3 fog-of-war exploration, and daily travel analytics.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#09090b",
-  "theme_color": "#09090b",
+  "background_color": "#07080a",
+  "theme_color": "#07080a",
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any maskable"
     }
   ]

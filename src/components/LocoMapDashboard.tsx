@@ -5,9 +5,23 @@ import TravelMap from "./TravelMap";
 import AnalyticsSidebar from "./AnalyticsSidebar";
 import LiveTrackerBar from "./LiveTrackerBar";
 import ImportSyncModal from "./ImportSyncModal";
-import type { DailyAnalytics, HexFeature, StaySegment } from "@/lib/geo";
+import {
+  computeDailyAnalytics,
+  type DailyAnalytics,
+  type HexFeature,
+  type RawPoint,
+  type StaySegment,
+} from "@/lib/geo";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import { BarChart3, Compass, Map as MapIcon } from "lucide-react";
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
+
+const RECORD_PREF_KEY = "locomap_record_enabled";
+const OFFLINE_QUEUE_KEY = "locomap_offline_queue";
 
 interface AnalyticsResponse {
   daily: DailyAnalytics;
@@ -72,8 +86,12 @@ export default function LocoMapDashboard() {
   const [supabaseEnabled, setSupabaseEnabled] = useState(false);
   const [secretRequired, setSecretRequired] = useState(false);
 
-  // Live GPS tracking state
+  // Live GPS tracking & offline queue state
   const [isTracking, setIsTracking] = useState(false);
+  const [isOnline, setIsOnline] = useState(true);
+  const [offlineQueue, setOfflineQueue] = useState<RawPoint[]>([]);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
   const [livePosition, setLivePosition] = useState<{
     lat: number;
     lng: number;
@@ -220,6 +238,82 @@ export default function LocoMapDashboard() {
     }
   };
 
+  // Load offline queue, online listeners, and PWA install prompt
+  useEffect(() => {
+    setIsOnline(navigator.onLine);
+    try {
+      const saved = localStorage.getItem(OFFLINE_QUEUE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) setOfflineQueue(parsed);
+      }
+    } catch {
+      // ignore
+    }
+
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+    };
+  }, []);
+
+  const persistOfflineQueue = useCallback((next: RawPoint[]) => {
+    setOfflineQueue(next);
+    try {
+      localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const flushOfflineQueue = useCallback(async () => {
+    if (!navigator.onLine) return;
+    let current: RawPoint[] = [];
+    try {
+      const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
+      if (raw) current = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!Array.isArray(current) || current.length === 0) return;
+
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+      const res = await fetch("/api/locations", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ points: current }),
+      });
+      if (res.ok) {
+        persistOfflineQueue([]);
+        if (selectedDate) fetchAnalytics(selectedDate);
+      }
+    } catch {
+      // Keep in queue for next online retry
+    }
+  }, [accessToken, persistOfflineQueue, selectedDate, fetchAnalytics]);
+
+  useEffect(() => {
+    if (isOnline && authState === "authenticated") {
+      flushOfflineQueue();
+    }
+  }, [isOnline, authState, flushOfflineQueue]);
+
   // Register PWA Service Worker
   useEffect(() => {
     if ("serviceWorker" in navigator) {
@@ -290,8 +384,8 @@ export default function LocoMapDashboard() {
     setReplayProgress(val);
   };
 
-  // Live GPS Tracking toggle
-  const stopTracking = useCallback(() => {
+  // Live GPS Tracking (persisted in localStorage so refresh never turns it off)
+  const stopTracking = useCallback((clearPref = false) => {
     if (watchIdRef.current !== null && navigator.geolocation) {
       navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
@@ -300,20 +394,29 @@ export default function LocoMapDashboard() {
       wakeLockRef.current.release().catch(() => {});
       wakeLockRef.current = null;
     }
+    if (clearPref) {
+      try {
+        localStorage.setItem(RECORD_PREF_KEY, "false");
+      } catch {
+        // ignore
+      }
+    }
     setIsTracking(false);
   }, []);
 
-  const handleToggleTracking = async () => {
-    if (isTracking) {
-      stopTracking();
-      return;
-    }
+  const startTracking = useCallback(async () => {
+    if (watchIdRef.current !== null) return;
     if (!navigator.geolocation) {
       alert("Geolocation is not supported in this browser.");
       return;
     }
 
-    setPointsLoggedSession(0);
+    try {
+      localStorage.setItem(RECORD_PREF_KEY, "true");
+    } catch {
+      // ignore
+    }
+
     setIsTracking(true);
 
     try {
@@ -330,35 +433,55 @@ export default function LocoMapDashboard() {
           pos.coords;
         setLivePosition({ lat: latitude, lng: longitude, accuracy });
 
+        const pointPayload: RawPoint = {
+          lat: latitude,
+          lng: longitude,
+          accuracy,
+          altitude,
+          speed,
+          heading,
+          timestamp: pos.timestamp || Date.now(),
+          source: "browser-pwa",
+        };
+
+        const enqueueOffline = () => {
+          setOfflineQueue((prev) => {
+            const next = [...prev, pointPayload];
+            try {
+              localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(next));
+            } catch {
+              // ignore
+            }
+            return next;
+          });
+        };
+
+        if (!navigator.onLine) {
+          enqueueOffline();
+          setPointsLoggedSession((c) => c + 1);
+          return;
+        }
+
         try {
           const headers: Record<string, string> = {
             "Content-Type": "application/json",
           };
           if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-          await fetch("/api/locations", {
+          const res = await fetch("/api/locations", {
             method: "POST",
             headers,
-            body: JSON.stringify({
-              lat: latitude,
-              lng: longitude,
-              accuracy,
-              altitude,
-              speed,
-              heading,
-              timestamp: pos.timestamp || Date.now(),
-              source: "browser-pwa",
-            }),
+            body: JSON.stringify(pointPayload),
           });
+          if (!res.ok) throw new Error("Upload failed");
           setPointsLoggedSession((c) => c + 1);
-          fetchAnalytics(selectedDate);
-        } catch (err) {
-          console.error("Failed to log position:", err);
+          if (selectedDate) fetchAnalytics(selectedDate);
+        } catch {
+          enqueueOffline();
+          setPointsLoggedSession((c) => c + 1);
         }
       },
       (err) => {
         console.error("Geolocation error:", err);
-        alert(`GPS Error: ${err.message}`);
-        stopTracking();
       },
       {
         enableHighAccuracy: true,
@@ -366,11 +489,70 @@ export default function LocoMapDashboard() {
         timeout: 15000,
       }
     );
+  }, [accessToken, selectedDate, fetchAnalytics]);
+
+  const handleToggleTracking = useCallback(() => {
+    if (isTracking) {
+      stopTracking(true);
+    } else {
+      setPointsLoggedSession(0);
+      startTracking();
+    }
+  }, [isTracking, stopTracking, startTracking]);
+
+  // Auto-resume recording if it was turned ON before page refresh
+  useEffect(() => {
+    if (authState !== "authenticated") return;
+    try {
+      if (localStorage.getItem(RECORD_PREF_KEY) === "true") {
+        startTracking();
+      }
+    } catch {
+      // ignore
+    }
+    return () => stopTracking(false);
+  }, [authState, startTracking, stopTracking]);
+
+  const handleInstallPwa = async () => {
+    if (!deferredInstallPrompt) return;
+    await deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice;
+    setDeferredInstallPrompt(null);
   };
 
-  useEffect(() => {
-    return () => stopTracking();
-  }, [stopTracking]);
+  // Merge offline queued points for the selected date into live map & analytics
+  const offlinePointsForDay = useMemo(() => {
+    if (!selectedDate || offlineQueue.length === 0) return [];
+    const tzOffsetMin = new Date().getTimezoneOffset();
+    return offlineQueue.filter((pt) => {
+      const shifted = new Date(pt.timestamp - tzOffsetMin * 60_000);
+      return shifted.toISOString().slice(0, 10) === selectedDate;
+    });
+  }, [offlineQueue, selectedDate]);
+
+  const mergedDaily = useMemo(() => {
+    const base = data?.daily ?? null;
+    if (offlinePointsForDay.length === 0) return base;
+
+    const tzOffsetMin = new Date().getTimezoneOffset();
+    const offlineStats = computeDailyAnalytics(
+      selectedDate || getTodayLocalDate(),
+      offlinePointsForDay,
+      [],
+      tzOffsetMin
+    );
+
+    if (!base) return offlineStats;
+
+    return {
+      ...base,
+      totalKm: Number((base.totalKm + offlineStats.totalKm).toFixed(2)),
+      activeKm: Number((base.activeKm + offlineStats.activeKm).toFixed(2)),
+      movingMinutes: base.movingMinutes + offlineStats.movingMinutes,
+      pointCount: base.pointCount + offlineStats.pointCount,
+      maxSpeedKmh: Math.max(base.maxSpeedKmh, offlineStats.maxSpeedKmh),
+    };
+  }, [data?.daily, offlinePointsForDay, selectedDate]);
 
   const handleNameStay = async (stay: StaySegment) => {
     const name = window.prompt(
@@ -494,7 +676,8 @@ export default function LocoMapDashboard() {
       {/* Full-Bleed Map Canvas */}
       <main className="h-full w-full">
         <TravelMap
-          segments={data?.daily.segments ?? []}
+          segments={mergedDaily?.segments ?? []}
+          offlinePoints={offlinePointsForDay}
           fogHexes={data?.fogHexes ?? []}
           showFog={showFog}
           livePosition={livePosition}
@@ -514,7 +697,7 @@ export default function LocoMapDashboard() {
         <AnalyticsSidebar
           selectedDate={selectedDate}
           onSelectDate={setSelectedDate}
-          daily={data?.daily ?? null}
+          daily={mergedDaily}
           recentDays={data?.recentDays ?? []}
           allTime={data?.allTime ?? null}
           periods={data?.periods ?? null}
@@ -526,17 +709,17 @@ export default function LocoMapDashboard() {
       {/* Floating Top-Right Pill & Bottom-Center Scrubber */}
       <LiveTrackerBar
         isTracking={isTracking}
-        onToggleTracking={handleToggleTracking}
+        isOnline={isOnline}
+        offlineCount={offlineQueue.length}
         showFog={showFog}
         onToggleFog={() => setShowFog((v) => !v)}
-        onOpenImport={() => setIsImportOpen(true)}
+        onOpenSettings={() => setIsImportOpen(true)}
         isReplaying={isReplaying}
         onToggleReplay={handleToggleReplay}
         replayProgress={replayProgress}
         onSeekReplay={handleSeekReplay}
         canReplay={Boolean(timeBounds)}
         replayLabel={replayLabel}
-        pointsLoggedSession={pointsLoggedSession}
         userEmail={userEmail}
         onSignOut={supabaseEnabled ? handleSignOut : undefined}
       />
@@ -559,7 +742,7 @@ export default function LocoMapDashboard() {
           }`}
         >
           <BarChart3 className="h-4 w-4" />
-          Analytics ({data?.daily.totalKm ?? 0} km)
+          Analytics ({mergedDaily?.totalKm ?? 0} km)
         </button>
       </nav>
 
@@ -568,6 +751,13 @@ export default function LocoMapDashboard() {
         onClose={() => setIsImportOpen(false)}
         onDataChanged={() => fetchAnalytics(selectedDate)}
         accessToken={accessToken}
+        isTracking={isTracking}
+        onToggleTracking={handleToggleTracking}
+        pointsLoggedSession={pointsLoggedSession}
+        offlineCount={offlineQueue.length}
+        onSyncOffline={flushOfflineQueue}
+        canInstallPwa={Boolean(deferredInstallPrompt)}
+        onInstallPwa={handleInstallPwa}
       />
     </div>
   );
