@@ -1,0 +1,354 @@
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { Pool } from "pg";
+
+export interface LocationPointRow {
+  id: number;
+  lat: number;
+  lng: number;
+  accuracy: number | null;
+  altitude: number | null;
+  speed: number | null;
+  heading: number | null;
+  timestamp: number; // epoch ms
+  source: string;
+  battery: number | null;
+  h3_index: string | null;
+  created_at: number;
+}
+
+export interface NewLocationPoint {
+  lat: number;
+  lng: number;
+  accuracy: number | null;
+  altitude: number | null;
+  speed: number | null;
+  heading: number | null;
+  timestamp: number;
+  source: string;
+  battery: number | null;
+  h3_index: string;
+}
+
+export interface PlaceRow {
+  id: number;
+  name: string;
+  category: string;
+  lat: number;
+  lng: number;
+  radius_m: number;
+  created_at: number;
+}
+
+export interface NewPlace {
+  name: string;
+  category: string;
+  lat: number;
+  lng: number;
+  radius_m: number;
+}
+
+let sqliteInstance: DatabaseSync | null = null;
+let pgPool: Pool | null = null;
+let pgInitialized = false;
+
+function getPostgresUrl(): string | undefined {
+  return process.env.DATABASE_URL || process.env.POSTGRES_URL || undefined;
+}
+
+function getSqlite(): DatabaseSync {
+  if (sqliteInstance) return sqliteInstance;
+
+  const dbPath =
+    process.env.LOCOMAP_DB_PATH ||
+    path.join(process.cwd(), "data", "locomap.db");
+  const dir = path.dirname(dbPath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+
+  const db = new DatabaseSync(dbPath);
+  db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA synchronous = NORMAL;");
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS location_points (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      lat REAL NOT NULL,
+      lng REAL NOT NULL,
+      accuracy REAL,
+      altitude REAL,
+      speed REAL,
+      heading REAL,
+      timestamp INTEGER NOT NULL,
+      source TEXT NOT NULL DEFAULT 'browser',
+      battery REAL,
+      h3_index TEXT,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_location_points_ts
+      ON location_points(timestamp);
+
+    CREATE INDEX IF NOT EXISTS idx_location_points_h3
+      ON location_points(h3_index);
+
+    CREATE TABLE IF NOT EXISTS places (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'custom',
+      lat REAL NOT NULL,
+      lng REAL NOT NULL,
+      radius_m REAL NOT NULL DEFAULT 100,
+      created_at INTEGER NOT NULL
+    );
+  `);
+
+  sqliteInstance = db;
+  return db;
+}
+
+async function getPg(): Promise<Pool> {
+  const url = getPostgresUrl();
+  if (!url) throw new Error("Postgres URL not configured");
+
+  if (!pgPool) {
+    pgPool = new Pool({
+      connectionString: url,
+      max: 5,
+      ssl:
+        url.includes("localhost") || url.includes("127.0.0.1")
+          ? false
+          : { rejectUnauthorized: false },
+    });
+  }
+
+  if (!pgInitialized) {
+    await pgPool.query(`
+      CREATE TABLE IF NOT EXISTS location_points (
+        id SERIAL PRIMARY KEY,
+        lat DOUBLE PRECISION NOT NULL,
+        lng DOUBLE PRECISION NOT NULL,
+        accuracy DOUBLE PRECISION,
+        altitude DOUBLE PRECISION,
+        speed DOUBLE PRECISION,
+        heading DOUBLE PRECISION,
+        timestamp BIGINT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'browser',
+        battery DOUBLE PRECISION,
+        h3_index TEXT,
+        created_at BIGINT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_location_points_ts
+        ON location_points(timestamp);
+
+      CREATE INDEX IF NOT EXISTS idx_location_points_h3
+        ON location_points(h3_index);
+
+      CREATE TABLE IF NOT EXISTS places (
+        id SERIAL PRIMARY KEY,
+        name TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'custom',
+        lat DOUBLE PRECISION NOT NULL,
+        lng DOUBLE PRECISION NOT NULL,
+        radius_m DOUBLE PRECISION NOT NULL DEFAULT 100,
+        created_at BIGINT NOT NULL
+      );
+    `);
+    pgInitialized = true;
+  }
+
+  return pgPool;
+}
+
+export async function insertLocationPoints(
+  points: NewLocationPoint[]
+): Promise<number> {
+  if (points.length === 0) return 0;
+  const now = Date.now();
+
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const sql = `
+        INSERT INTO location_points (
+          lat, lng, accuracy, altitude, speed, heading,
+          timestamp, source, battery, h3_index, created_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      `;
+      for (const pt of points) {
+        await client.query(sql, [
+          pt.lat,
+          pt.lng,
+          pt.accuracy,
+          pt.altitude,
+          pt.speed,
+          pt.heading,
+          pt.timestamp,
+          pt.source,
+          pt.battery,
+          pt.h3_index,
+          now,
+        ]);
+      }
+      await client.query("COMMIT");
+      return points.length;
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  const db = getSqlite();
+  const stmt = db.prepare(`
+    INSERT INTO location_points (
+      lat, lng, accuracy, altitude, speed, heading,
+      timestamp, source, battery, h3_index, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  db.exec("BEGIN");
+  try {
+    for (const pt of points) {
+      stmt.run(
+        pt.lat,
+        pt.lng,
+        pt.accuracy,
+        pt.altitude,
+        pt.speed,
+        pt.heading,
+        pt.timestamp,
+        pt.source,
+        pt.battery,
+        pt.h3_index,
+        now
+      );
+    }
+    db.exec("COMMIT");
+    return points.length;
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+export async function getLocationPoints(opts?: {
+  dateRange?: [number, number];
+  limit?: number;
+}): Promise<LocationPointRow[]> {
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    if (opts?.dateRange) {
+      const res = await pool.query(
+        `SELECT * FROM location_points WHERE timestamp BETWEEN $1 AND $2 ORDER BY timestamp ASC`,
+        [opts.dateRange[0], opts.dateRange[1]]
+      );
+      return res.rows.map((r) => ({
+        ...r,
+        timestamp: Number(r.timestamp),
+        created_at: Number(r.created_at),
+      }));
+    }
+    const res = await pool.query(
+      `SELECT * FROM location_points ORDER BY timestamp ASC`
+    );
+    return res.rows.map((r) => ({
+      ...r,
+      timestamp: Number(r.timestamp),
+      created_at: Number(r.created_at),
+    }));
+  }
+
+  const db = getSqlite();
+  if (opts?.dateRange) {
+    return db
+      .prepare(
+        `SELECT * FROM location_points WHERE timestamp BETWEEN ? AND ? ORDER BY timestamp ASC`
+      )
+      .all(opts.dateRange[0], opts.dateRange[1]) as unknown as LocationPointRow[];
+  }
+  return db
+    .prepare(`SELECT * FROM location_points ORDER BY timestamp ASC`)
+    .all() as unknown as LocationPointRow[];
+}
+
+export async function deleteLocationPoints(
+  dateRange?: [number, number]
+): Promise<void> {
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    if (dateRange) {
+      await pool.query(
+        `DELETE FROM location_points WHERE timestamp BETWEEN $1 AND $2`,
+        [dateRange[0], dateRange[1]]
+      );
+    } else {
+      await pool.query(`DELETE FROM location_points`);
+    }
+    return;
+  }
+
+  const db = getSqlite();
+  if (dateRange) {
+    db.prepare(
+      `DELETE FROM location_points WHERE timestamp BETWEEN ? AND ?`
+    ).run(dateRange[0], dateRange[1]);
+  } else {
+    db.exec(`DELETE FROM location_points`);
+  }
+}
+
+export async function getPlaces(): Promise<PlaceRow[]> {
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    const res = await pool.query(
+      `SELECT * FROM places ORDER BY created_at DESC`
+    );
+    return res.rows.map((r) => ({
+      ...r,
+      created_at: Number(r.created_at),
+    }));
+  }
+
+  const db = getSqlite();
+  return db
+    .prepare(`SELECT * FROM places ORDER BY created_at DESC`)
+    .all() as unknown as PlaceRow[];
+}
+
+export async function insertPlace(place: NewPlace): Promise<number> {
+  const now = Date.now();
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    const res = await pool.query(
+      `INSERT INTO places (name, category, lat, lng, radius_m, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [place.name, place.category, place.lat, place.lng, place.radius_m, now]
+    );
+    return Number(res.rows[0]?.id ?? 0);
+  }
+
+  const db = getSqlite();
+  const res = db
+    .prepare(
+      `INSERT INTO places (name, category, lat, lng, radius_m, created_at) VALUES (?, ?, ?, ?, ?, ?)`
+    )
+    .run(place.name, place.category, place.lat, place.lng, place.radius_m, now);
+  return Number(res.lastInsertRowid);
+}
+
+export async function deletePlace(id: number): Promise<void> {
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    await pool.query(`DELETE FROM places WHERE id = $1`, [id]);
+    return;
+  }
+
+  const db = getSqlite();
+  db.prepare(`DELETE FROM places WHERE id = ?`).run(id);
+}

@@ -1,0 +1,530 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import TravelMap from "./TravelMap";
+import AnalyticsSidebar from "./AnalyticsSidebar";
+import LiveTrackerBar from "./LiveTrackerBar";
+import ImportSyncModal from "./ImportSyncModal";
+import type { DailyAnalytics, HexFeature, StaySegment } from "@/lib/geo";
+import { getSupabaseBrowserClient } from "@/lib/supabase";
+import { BarChart3, Compass, Map as MapIcon } from "lucide-react";
+
+interface AnalyticsResponse {
+  daily: DailyAnalytics;
+  recentDays: { date: string; totalKm: number; pointCount: number }[];
+  availableDates: string[];
+  allTime: {
+    totalKm: number;
+    totalPoints: number;
+    totalDays: number;
+    totalUniqueHexes: number;
+  };
+  fogHexes: HexFeature[];
+}
+
+function getTodayLocalDate(): string {
+  const now = new Date();
+  const shifted = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
+  return shifted.toISOString().slice(0, 10);
+}
+
+export default function LocoMapDashboard() {
+  const [selectedDate, setSelectedDate] = useState<string>("");
+  const [data, setData] = useState<AnalyticsResponse | null>(null);
+  const [showFog, setShowFog] = useState(true);
+  const [isImportOpen, setIsImportOpen] = useState(false);
+  const [mobileTab, setMobileTab] = useState<"map" | "analytics">("map");
+  const [authState, setAuthState] = useState<
+    "checking" | "authenticated" | "locked"
+  >("checking");
+  const [tokenInput, setTokenInput] = useState("");
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [supabaseEnabled, setSupabaseEnabled] = useState(false);
+  const [secretRequired, setSecretRequired] = useState(false);
+
+  // Live GPS tracking state
+  const [isTracking, setIsTracking] = useState(false);
+  const [livePosition, setLivePosition] = useState<{
+    lat: number;
+    lng: number;
+    accuracy?: number;
+  } | null>(null);
+  const [pointsLoggedSession, setPointsLoggedSession] = useState(0);
+  const watchIdRef = useRef<number | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+
+  // Time-Lapse Replay state
+  const [isReplaying, setIsReplaying] = useState(false);
+  const [replayProgress, setReplayProgress] = useState<number>(0);
+  const [replayActive, setReplayActive] = useState(false);
+
+  const fetchAnalytics = useCallback(
+    async (dateStr: string) => {
+      try {
+        const tzOffset = new Date().getTimezoneOffset();
+        const headers: HeadersInit = accessToken
+          ? { Authorization: `Bearer ${accessToken}` }
+          : {};
+        const res = await fetch(
+          `/api/analytics?date=${encodeURIComponent(dateStr)}&tzOffset=${tzOffset}`,
+          { headers }
+        );
+        if (!res.ok) return;
+        const json: AnalyticsResponse = await res.json();
+        setData(json);
+      } catch (err) {
+        console.error("Failed to fetch analytics:", err);
+      }
+    },
+    [accessToken]
+  );
+
+  useEffect(() => {
+    setSelectedDate(getTodayLocalDate());
+    if ("geolocation" in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setLivePosition({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+          });
+        },
+        () => {},
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+      );
+    }
+
+    const sb = getSupabaseBrowserClient();
+    let subscription: { unsubscribe: () => void } | null = null;
+
+    const params = new URLSearchParams(window.location.search);
+    const oauthErr = params.get("error_description") || params.get("error");
+    if (oauthErr) {
+      setAuthError(oauthErr);
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+
+    const initAuth = async () => {
+      if (sb) {
+        setSupabaseEnabled(true);
+        const {
+          data: { session },
+        } = await sb.auth.getSession();
+        if (session?.access_token) {
+          setAccessToken(session.access_token);
+          setUserEmail(session.user?.email ?? null);
+          setAuthState("authenticated");
+        } else {
+          setAuthState("locked");
+        }
+
+        const { data: sub } = sb.auth.onAuthStateChange((_event, session) => {
+          if (session?.access_token) {
+            setAccessToken(session.access_token);
+            setUserEmail(session.user?.email ?? null);
+            setAuthState("authenticated");
+          } else {
+            setAccessToken(null);
+            setUserEmail(null);
+            setAuthState("locked");
+          }
+        });
+        subscription = sub.subscription;
+        return;
+      }
+
+      try {
+        const r = await fetch("/api/auth");
+        const d = await r.json();
+        setSecretRequired(Boolean(d.authRequired));
+        if (!d.authRequired || d.authenticated) {
+          setAuthState("authenticated");
+        } else {
+          setAuthState("locked");
+        }
+      } catch {
+        setAuthState("authenticated");
+      }
+    };
+
+    initAuth();
+    return () => subscription?.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!selectedDate || authState !== "authenticated") return;
+    fetchAnalytics(selectedDate);
+    setIsReplaying(false);
+    setReplayActive(false);
+    setReplayProgress(0);
+  }, [selectedDate, authState, fetchAnalytics]);
+
+  const handleUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    const res = await fetch("/api/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: tokenInput }),
+    });
+    if (res.ok) {
+      setAuthState("authenticated");
+      setTokenInput("");
+    } else {
+      setAuthError("Invalid secret token");
+    }
+  };
+
+  // Register PWA Service Worker
+  useEffect(() => {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+  }, []);
+
+  // Compute replay time bounds from day segments
+  const timeBounds = useMemo(() => {
+    const segs = data?.daily.segments || [];
+    if (segs.length === 0) return null;
+    const min = segs[0].startTime;
+    const max = segs[segs.length - 1].endTime;
+    if (max <= min) return null;
+    return { min, max };
+  }, [data]);
+
+  const replayTime = useMemo(() => {
+    if (!replayActive || !timeBounds) return null;
+    return (
+      timeBounds.min +
+      ((timeBounds.max - timeBounds.min) * replayProgress) / 100
+    );
+  }, [replayActive, timeBounds, replayProgress]);
+
+  const replayLabel = useMemo(() => {
+    if (!timeBounds) return "--:--";
+    const t =
+      timeBounds.min +
+      ((timeBounds.max - timeBounds.min) * replayProgress) / 100;
+    return new Date(t).toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }, [timeBounds, replayProgress]);
+
+  // Replay animation loop
+  useEffect(() => {
+    if (!isReplaying) return;
+    const timer = setInterval(() => {
+      setReplayProgress((prev) => {
+        if (prev >= 100) {
+          setIsReplaying(false);
+          return 100;
+        }
+        return Math.min(100, prev + 1.2);
+      });
+    }, 80);
+    return () => clearInterval(timer);
+  }, [isReplaying]);
+
+  const handleToggleReplay = () => {
+    if (!timeBounds) return;
+    if (!replayActive) {
+      setReplayActive(true);
+      setReplayProgress(0);
+      setIsReplaying(true);
+    } else if (isReplaying) {
+      setIsReplaying(false);
+    } else {
+      if (replayProgress >= 100) setReplayProgress(0);
+      setIsReplaying(true);
+    }
+  };
+
+  const handleSeekReplay = (val: number) => {
+    setReplayActive(true);
+    setReplayProgress(val);
+  };
+
+  // Live GPS Tracking toggle
+  const stopTracking = useCallback(() => {
+    if (watchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    if (wakeLockRef.current) {
+      wakeLockRef.current.release().catch(() => {});
+      wakeLockRef.current = null;
+    }
+    setIsTracking(false);
+  }, []);
+
+  const handleToggleTracking = async () => {
+    if (isTracking) {
+      stopTracking();
+      return;
+    }
+    if (!navigator.geolocation) {
+      alert("Geolocation is not supported in this browser.");
+      return;
+    }
+
+    setPointsLoggedSession(0);
+    setIsTracking(true);
+
+    try {
+      if ("wakeLock" in navigator) {
+        wakeLockRef.current = await navigator.wakeLock.request("screen");
+      }
+    } catch {
+      // WakeLock optional
+    }
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      async (pos) => {
+        const { latitude, longitude, accuracy, altitude, speed, heading } =
+          pos.coords;
+        setLivePosition({ lat: latitude, lng: longitude, accuracy });
+
+        try {
+          const headers: Record<string, string> = {
+            "Content-Type": "application/json",
+          };
+          if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+          await fetch("/api/locations", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              lat: latitude,
+              lng: longitude,
+              accuracy,
+              altitude,
+              speed,
+              heading,
+              timestamp: pos.timestamp || Date.now(),
+              source: "browser-pwa",
+            }),
+          });
+          setPointsLoggedSession((c) => c + 1);
+          fetchAnalytics(selectedDate);
+        } catch (err) {
+          console.error("Failed to log position:", err);
+        }
+      },
+      (err) => {
+        console.error("Geolocation error:", err);
+        alert(`GPS Error: ${err.message}`);
+        stopTracking();
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 3000,
+        timeout: 15000,
+      }
+    );
+  };
+
+  useEffect(() => {
+    return () => stopTracking();
+  }, [stopTracking]);
+
+  const handleNameStay = async (stay: StaySegment) => {
+    const name = window.prompt(
+      "Name this place (e.g. Home, Office, Favorite Cafe):"
+    );
+    if (!name || !name.trim()) return;
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+      await fetch("/api/places", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          name: name.trim(),
+          category: "custom",
+          lat: stay.lat,
+          lng: stay.lng,
+          radius_m: 120,
+        }),
+      });
+      fetchAnalytics(selectedDate);
+    } catch (err) {
+      console.error("Failed to save place:", err);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    const sb = getSupabaseBrowserClient();
+    if (!sb) return;
+    setAuthError(null);
+    const { error } = await sb.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: window.location.origin,
+      },
+    });
+    if (error) setAuthError(error.message);
+  };
+
+  const handleSignOut = async () => {
+    const sb = getSupabaseBrowserClient();
+    if (sb) await sb.auth.signOut();
+  };
+
+  if (authState === "locked") {
+    return (
+      <div className="flex h-dvh w-screen items-center justify-center bg-[#07080a] p-4 text-zinc-100">
+        <div className="w-full max-w-[360px] rounded-2xl border border-white/[0.08] bg-zinc-950/90 p-7 shadow-[0_24px_64px_rgba(0,0,0,0.7)]">
+          <div className="flex items-center gap-2.5">
+            <Compass className="h-5 w-5 text-emerald-400" />
+            <span className="text-base font-semibold tracking-tight text-white">
+              LocoMap
+            </span>
+          </div>
+          <p className="mt-2 text-xs leading-relaxed text-zinc-400">
+            Sign in to view your travel routes, daily distance, and explored
+            zones.
+          </p>
+
+          {supabaseEnabled && (
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              className="mt-6 flex w-full items-center justify-center gap-2.5 rounded-xl bg-white py-2.5 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 transition"
+            >
+              <svg className="h-4 w-4" viewBox="0 0 24 24">
+                <path
+                  fill="#4285F4"
+                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                />
+              </svg>
+              Continue with Google
+            </button>
+          )}
+
+          {secretRequired && (
+            <form
+              onSubmit={handleUnlock}
+              className="mt-4 border-t border-white/[0.08] pt-4"
+            >
+              <input
+                type="password"
+                value={tokenInput}
+                onChange={(e) => setTokenInput(e.target.value)}
+                placeholder="Secret token"
+                className="w-full rounded-xl border border-white/10 bg-zinc-900 px-3.5 py-2 text-xs text-white outline-none focus:border-emerald-400"
+              />
+              <button
+                type="submit"
+                className="mt-2.5 w-full rounded-xl bg-emerald-500 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 transition"
+              >
+                Unlock
+              </button>
+            </form>
+          )}
+
+          {authError && (
+            <p className="mt-3 text-xs text-rose-400">{authError}</p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative h-dvh w-screen overflow-hidden bg-[#07080a]">
+      {/* Full-Bleed Map Canvas */}
+      <main className="h-full w-full">
+        <TravelMap
+          segments={data?.daily.segments ?? []}
+          fogHexes={data?.fogHexes ?? []}
+          showFog={showFog}
+          livePosition={livePosition}
+          replayTime={replayTime}
+          onSelectStay={handleNameStay}
+        />
+      </main>
+
+      {/* Floating Glass Inspector (Left on Desktop, Fullscreen Sheet on Mobile Analytics Tab) */}
+      <div
+        className={`${
+          mobileTab === "analytics"
+            ? "fixed inset-0 bottom-14 z-30 flex"
+            : "hidden"
+        } lg:absolute lg:inset-auto lg:left-4 lg:top-4 lg:bottom-4 lg:z-20 lg:flex lg:w-[356px]`}
+      >
+        <AnalyticsSidebar
+          selectedDate={selectedDate}
+          onSelectDate={setSelectedDate}
+          daily={data?.daily ?? null}
+          recentDays={data?.recentDays ?? []}
+          allTime={data?.allTime ?? null}
+          onNameStay={handleNameStay}
+        />
+      </div>
+
+      {/* Floating Top-Right Pill & Bottom-Center Scrubber */}
+      <LiveTrackerBar
+        isTracking={isTracking}
+        onToggleTracking={handleToggleTracking}
+        showFog={showFog}
+        onToggleFog={() => setShowFog((v) => !v)}
+        onOpenImport={() => setIsImportOpen(true)}
+        isReplaying={isReplaying}
+        onToggleReplay={handleToggleReplay}
+        replayProgress={replayProgress}
+        onSeekReplay={handleSeekReplay}
+        canReplay={Boolean(timeBounds)}
+        replayLabel={replayLabel}
+        pointsLoggedSession={pointsLoggedSession}
+        userEmail={userEmail}
+        onSignOut={supabaseEnabled ? handleSignOut : undefined}
+      />
+
+      {/* Mobile Bottom Tab Switcher */}
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex h-14 border-t border-white/[0.08] bg-zinc-950/90 backdrop-blur-xl lg:hidden">
+        <button
+          onClick={() => setMobileTab("map")}
+          className={`flex flex-1 items-center justify-center gap-2 text-xs font-medium ${
+            mobileTab === "map" ? "text-emerald-400" : "text-zinc-400"
+          }`}
+        >
+          <MapIcon className="h-4 w-4" />
+          Map
+        </button>
+        <button
+          onClick={() => setMobileTab("analytics")}
+          className={`flex flex-1 items-center justify-center gap-2 text-xs font-medium tabular-nums ${
+            mobileTab === "analytics" ? "text-emerald-400" : "text-zinc-400"
+          }`}
+        >
+          <BarChart3 className="h-4 w-4" />
+          Analytics ({data?.daily.totalKm ?? 0} km)
+        </button>
+      </nav>
+
+      <ImportSyncModal
+        isOpen={isImportOpen}
+        onClose={() => setIsImportOpen(false)}
+        onDataChanged={() => fetchAnalytics(selectedDate)}
+        accessToken={accessToken}
+      />
+    </div>
+  );
+}
