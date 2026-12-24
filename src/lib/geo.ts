@@ -64,6 +64,11 @@ export interface DailyAnalytics {
   hourlyKm: number[]; // 24 buckets in user's local hour
   activeKm: number;
   co2SavedKg: number;
+  walkingKm: number;
+  walkingMinutes: number;
+  estimatedSteps: number;
+  drivingKm: number;
+  drivingMinutes: number;
   segments: TimelineSegment[];
   storySummary: string;
   pointCount: number;
@@ -129,9 +134,7 @@ export function inferTransportMode(
   maxSpeedKmh: number
 ): TransportMode {
   if (maxSpeedKmh < 1.5 && avgSpeedKmh < 1.2) return "stationary";
-  if (avgSpeedKmh <= 7.5 && maxSpeedKmh <= 12) return "walking";
-  if (avgSpeedKmh <= 24 && maxSpeedKmh <= 35) return "cycling";
-  if (maxSpeedKmh > 110) return "transit";
+  if (avgSpeedKmh <= 8.5 && maxSpeedKmh <= 13) return "walking";
   return "driving";
 }
 
@@ -383,6 +386,8 @@ export function computeDailyAnalytics(
   let placesCount = 0;
   let tripsCount = 0;
   let maxSpeedKmh = 0;
+  let walkingMinutes = 0;
+  let drivingMinutes = 0;
   const hourlyKm = new Array<number>(24).fill(0);
 
   for (const seg of segments) {
@@ -393,6 +398,11 @@ export function computeDailyAnalytics(
       tripsCount++;
       totalKm += seg.distanceKm;
       movingMinutes += seg.durationMinutes;
+      if (seg.mode === "walking") {
+        walkingMinutes += seg.durationMinutes;
+      } else if (seg.mode !== "stationary") {
+        drivingMinutes += seg.durationMinutes;
+      }
       kmByMode[seg.mode] = Number(
         (kmByMode[seg.mode] + seg.distanceKm).toFixed(2)
       );
@@ -421,9 +431,12 @@ export function computeDailyAnalytics(
   }
 
   totalKm = Number(totalKm.toFixed(2));
-  const activeKm = Number(
-    (kmByMode.walking + kmByMode.cycling).toFixed(2)
+  const walkingKm = Number((kmByMode.walking || 0).toFixed(2));
+  const drivingKm = Number(
+    ((kmByMode.driving || 0) + (kmByMode.cycling || 0) + (kmByMode.transit || 0)).toFixed(2)
   );
+  const estimatedSteps = Math.round(walkingKm * 1312);
+  const activeKm = walkingKm;
   const co2SavedKg = Number((activeKm * 0.171).toFixed(2));
   furthestFromStartKm = Number(furthestFromStartKm.toFixed(2));
   maxSpeedKmh = Number(maxSpeedKmh.toFixed(1));
@@ -453,6 +466,11 @@ export function computeDailyAnalytics(
     hourlyKm,
     activeKm,
     co2SavedKg,
+    walkingKm,
+    walkingMinutes,
+    estimatedSteps,
+    drivingKm,
+    drivingMinutes,
     segments,
     storySummary,
     pointCount: points.length,

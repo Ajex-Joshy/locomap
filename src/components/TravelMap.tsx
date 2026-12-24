@@ -23,9 +23,9 @@ interface TravelMapProps {
 const MODE_COLORS: Record<TransportMode, string> = {
   stationary: "#64748b",
   walking: "#10b981",
-  cycling: "#06b6d4",
+  cycling: "#f59e0b",
   driving: "#f59e0b",
-  transit: "#a855f7",
+  transit: "#f59e0b",
 };
 
 export default function TravelMap({
@@ -132,6 +132,7 @@ export default function TravelMap({
         id: "journeys-line",
         type: "line",
         source: "journeys",
+        filter: ["!=", ["get", "mode"], "walking"],
         layout: {
           "line-join": "round",
           "line-cap": "round",
@@ -139,6 +140,23 @@ export default function TravelMap({
         paint: {
           "line-color": ["get", "color"],
           "line-width": 3.5,
+          "line-opacity": 0.95,
+        },
+      });
+
+      map.addLayer({
+        id: "journeys-foot-line",
+        type: "line",
+        source: "journeys",
+        filter: ["==", ["get", "mode"], "walking"],
+        layout: {
+          "line-join": "round",
+          "line-cap": "round",
+        },
+        paint: {
+          "line-color": "#10b981",
+          "line-width": 3.5,
+          "line-dasharray": [0.4, 1.8],
           "line-opacity": 0.95,
         },
       });
@@ -372,19 +390,13 @@ export default function TravelMap({
       {/* Subtle Mode Legend */}
       <div className="pointer-events-none absolute bottom-4 right-14 hidden sm:flex items-center gap-3 rounded-full border border-white/10 bg-zinc-950/80 px-3 py-1.5 text-[11px] text-zinc-400 backdrop-blur-xl">
         <span className="flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> Walk
+          <span className="w-3 border-b-2 border-dotted border-emerald-400" /> Foot
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" /> Cycle
+          <span className="h-0.5 w-3 rounded-full bg-amber-400" /> Drive
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-amber-400" /> Drive
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-purple-400" /> Transit
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-rose-400" /> Offline
+          <span className="w-3 border-b-2 border-dashed border-rose-400" /> Offline
         </span>
       </div>
     </div>

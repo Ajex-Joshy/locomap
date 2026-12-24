@@ -61,6 +61,11 @@ export interface TripOdometer {
   startedAt: number;
   totalKm: number;
   activeKm: number;
+  walkingKm?: number;
+  walkingMinutes?: number;
+  estimatedSteps?: number;
+  drivingKm?: number;
+  drivingMinutes?: number;
   movingMinutes: number;
   stopsCount: number;
   maxSpeedKmh: number;
@@ -116,14 +121,14 @@ const MODE_META: Record<
   { label: string; bg: string; icon: React.ReactNode }
 > = {
   walking: {
-    label: "Walk",
+    label: "Foot",
     bg: "bg-emerald-400",
     icon: <Footprints className="h-3 w-3 text-emerald-400" />,
   },
   cycling: {
-    label: "Cycle",
-    bg: "bg-cyan-400",
-    icon: <Bike className="h-3 w-3 text-cyan-400" />,
+    label: "Drive",
+    bg: "bg-amber-400",
+    icon: <Car className="h-3 w-3 text-amber-400" />,
   },
   driving: {
     label: "Drive",
@@ -131,9 +136,9 @@ const MODE_META: Record<
     icon: <Car className="h-3 w-3 text-amber-400" />,
   },
   transit: {
-    label: "Transit",
-    bg: "bg-purple-400",
-    icon: <Train className="h-3 w-3 text-purple-400" />,
+    label: "Drive",
+    bg: "bg-amber-400",
+    icon: <Car className="h-3 w-3 text-amber-400" />,
   },
 };
 
@@ -320,8 +325,45 @@ export default function AnalyticsSidebar({
                 {daily?.uniqueHexes ?? 0} zones
               </p>
 
+              {/* On Foot vs Drive Split */}
+              <div className="mt-3.5 grid grid-cols-2 gap-2">
+                <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] p-2.5">
+                  <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-emerald-400">
+                    <Footprints className="h-3 w-3" />
+                    On Foot
+                  </div>
+                  <div className="mt-1 flex items-baseline gap-1">
+                    <span className="text-lg font-semibold text-white tabular-nums">
+                      {daily?.walkingKm ?? 0}
+                    </span>
+                    <span className="text-[11px] text-zinc-400">km</span>
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-zinc-400 tabular-nums">
+                    ~{(daily?.estimatedSteps ?? 0).toLocaleString()} steps ·{" "}
+                    {formatDuration(daily?.walkingMinutes ?? 0)}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-amber-500/20 bg-amber-500/[0.04] p-2.5">
+                  <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-amber-400">
+                    <Car className="h-3 w-3" />
+                    Drive
+                  </div>
+                  <div className="mt-1 flex items-baseline gap-1">
+                    <span className="text-lg font-semibold text-white tabular-nums">
+                      {daily?.drivingKm ?? 0}
+                    </span>
+                    <span className="text-[11px] text-zinc-400">km</span>
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-zinc-400 tabular-nums">
+                    {formatDuration(daily?.drivingMinutes ?? 0)} ·{" "}
+                    {daily?.maxSpeedKmh ?? 0} km/h peak
+                  </div>
+                </div>
+              </div>
+
               {/* Compact Secondary Strip */}
-              <div className="mt-3.5 grid grid-cols-3 divide-x divide-white/[0.07] rounded-xl border border-white/[0.07] bg-white/[0.02] py-2.5 text-center">
+              <div className="mt-2 grid grid-cols-3 divide-x divide-white/[0.07] rounded-xl border border-white/[0.07] bg-white/[0.02] py-2 text-center">
                 <div>
                   <div className="text-[10px] uppercase tracking-wider text-zinc-500">
                     Peak
@@ -340,10 +382,10 @@ export default function AnalyticsSidebar({
                 </div>
                 <div>
                   <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                    Active
+                    Zones
                   </div>
-                  <div className="mt-0.5 text-xs font-semibold text-emerald-300 tabular-nums">
-                    {daily?.activeKm ?? 0} km
+                  <div className="mt-0.5 text-xs font-semibold text-zinc-200 tabular-nums">
+                    {daily?.uniqueHexes ?? 0} hex
                   </div>
                 </div>
               </div>
@@ -608,6 +650,14 @@ export default function AnalyticsSidebar({
                       <div className="mt-1 text-[10px] text-zinc-500 tabular-nums">
                         {formatDuration(trip.movingMinutes)} · {trip.stopsCount}{" "}
                         stops
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between border-t border-white/[0.06] pt-1.5 text-[10px] tabular-nums">
+                        <span className="text-emerald-400">
+                          {trip.walkingKm ?? 0}km foot
+                        </span>
+                        <span className="text-amber-400">
+                          {trip.drivingKm ?? 0}km drive
+                        </span>
                       </div>
                     </div>
                   ))}
