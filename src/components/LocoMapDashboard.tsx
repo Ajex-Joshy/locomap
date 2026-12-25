@@ -23,11 +23,6 @@ import {
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import { BarChart3, Compass, Map as MapIcon } from "lucide-react";
 
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
-}
-
 const RECORD_PREF_KEY = "locomap_record_enabled";
 const SPEEDOMETER_PREF_KEY = "locomap_speedometer_enabled";
 const OFFLINE_QUEUE_KEY = "locomap_offline_queue";
@@ -116,11 +111,8 @@ export default function LocoMapDashboard() {
   const [isTracking, setIsTracking] = useState(false);
   const [showSpeedometer, setShowSpeedometer] = useState(true);
   const [liveSpeedKmh, setLiveSpeedKmh] = useState(0);
-  const [isStandalonePwa, setIsStandalonePwa] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
   const [offlineQueue, setOfflineQueue] = useState<RawPoint[]>([]);
-  const [deferredInstallPrompt, setDeferredInstallPrompt] =
-    useState<BeforeInstallPromptEvent | null>(null);
   const [livePosition, setLivePosition] = useState<{
     lat: number;
     lng: number;
@@ -276,12 +268,9 @@ export default function LocoMapDashboard() {
     }
   };
 
-  // Load offline queue, speedometer pref, online listeners, and PWA install prompt
+  // Load offline queue, speedometer pref, and online listeners
   useEffect(() => {
     setIsOnline(navigator.onLine);
-    setIsStandalonePwa(
-      window.matchMedia("(display-mode: standalone)").matches
-    );
     try {
       const speedPref = localStorage.getItem(SPEEDOMETER_PREF_KEY);
       if (speedPref === "false") setShowSpeedometer(false);
@@ -296,19 +285,13 @@ export default function LocoMapDashboard() {
 
     const onOnline = () => setIsOnline(true);
     const onOffline = () => setIsOnline(false);
-    const onBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
-    };
 
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
-    window.addEventListener("beforeinstallprompt", onBeforeInstall);
 
     return () => {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
-      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
     };
   }, []);
 
@@ -529,13 +512,6 @@ export default function LocoMapDashboard() {
     }
     return () => stopTracking(false);
   }, [authState, startTracking, stopTracking]);
-
-  const handleInstallPwa = async () => {
-    if (!deferredInstallPrompt) return;
-    await deferredInstallPrompt.prompt();
-    await deferredInstallPrompt.userChoice;
-    setDeferredInstallPrompt(null);
-  };
 
   // Merge offline queued points for the selected date into live map & analytics
   const offlinePointsForDay = useMemo(() => {
@@ -998,9 +974,6 @@ export default function LocoMapDashboard() {
         pointsLoggedSession={pointsLoggedSession}
         offlineCount={offlineQueue.length}
         onSyncOffline={flushOfflineQueue}
-        canInstallPwa={Boolean(deferredInstallPrompt)}
-        isStandalonePwa={isStandalonePwa}
-        onInstallPwa={handleInstallPwa}
         places={data?.places ?? []}
         onSaveCurrentPlace={handleSaveCurrentPlace}
         onDeletePlace={handleDeletePlace}
