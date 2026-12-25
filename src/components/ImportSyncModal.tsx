@@ -46,6 +46,7 @@ interface ImportSyncModalProps {
   onRefreshFuelPrice: () => Promise<void>;
   members: MemberRow[];
   onAddMember: (name: string) => Promise<void>;
+  onToggleMemberHistory: (id: string, shareHistory: boolean) => Promise<void>;
   onDeleteMember: (id: string) => Promise<void>;
 }
 
@@ -100,6 +101,7 @@ export default function ImportSyncModal({
   onRefreshFuelPrice,
   members,
   onAddMember,
+  onToggleMemberHistory,
   onDeleteMember,
 }: ImportSyncModalProps) {
   const [tab, setTab] = useState<SettingsTab>("tracking");
@@ -664,6 +666,20 @@ export default function ImportSyncModal({
                           </span>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onToggleMemberHistory(m.id, !m.share_history)
+                            }
+                            className={`rounded-full border px-2 py-1 text-[10px] font-medium transition ${
+                              m.share_history
+                                ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-300"
+                                : "border-white/10 bg-white/[0.04] text-zinc-400"
+                            }`}
+                            title="Toggle daily route history visibility"
+                          >
+                            {m.share_history ? "History" : "Live Only"}
+                          </button>
                           <button
                             type="button"
                             onClick={() => {

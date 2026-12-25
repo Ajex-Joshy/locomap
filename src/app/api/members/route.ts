@@ -3,11 +3,18 @@ import {
   createMember,
   deleteMember,
   getLatestMemberLocations,
+  getLocationPoints,
   getMembers,
   getPlaces,
+  setMemberShareHistory,
 } from "@/lib/db";
-import { haversineKm } from "@/lib/geo";
+import {
+  computeDailyAnalytics,
+  haversineKm,
+  type JourneySegment,
+} from "@/lib/geo";
 import { reverseGeocodeStop } from "@/lib/geocode";
+import { snapSparseJourneysToRoads } from "@/lib/routing";
 import { isRequestAuthorized } from "@/lib/auth";
 
 const PALETTE = [
@@ -25,6 +32,13 @@ export async function GET(req: NextRequest) {
   }
 
   try {
+    const { searchParams } = new URL(req.url);
+    const focusMemberId = searchParams.get("memberId");
+    const tzOffsetMin = Number(searchParams.get("tzOffset") || "0");
+    const requestedDate =
+      searchParams.get("date") ||
+      new Date(Date.now() - tzOffsetMin * 60_000).toISOString().slice(0, 10);
+
     const [members, latest, savedPlaces] = await Promise.all([
       getMembers(),
       getLatestMemberLocations(),
@@ -33,32 +47,96 @@ export async function GET(req: NextRequest) {
 
     const liveLocations = await Promise.all(
       latest.map(async (loc) => {
-        let placeName: string | null = null;
+        let matchedPlace: (typeof savedPlaces)[number] | null = null;
         for (const p of savedPlaces) {
-          if (haversineKm(loc.lat, loc.lng, p.lat, p.lng) * 1000 <= p.radius_m) {
-            placeName = p.name;
+          if (
+            haversineKm(loc.lat, loc.lng, p.lat, p.lng) * 1000 <=
+            p.radius_m
+          ) {
+            matchedPlace = p;
             break;
           }
         }
-        if (!placeName) {
-          placeName = await reverseGeocodeStop(loc.lat, loc.lng);
+
+        const placeName = matchedPlace
+          ? matchedPlace.name
+          : await reverseGeocodeStop(loc.lat, loc.lng);
+
+        // Compute arrival timestamp at current spot from last 24h points
+        const since24h = loc.timestamp - 24 * 60 * 60 * 1000;
+        const recentPts = await getLocationPoints({
+          memberId: loc.id,
+          dateRange: [since24h, loc.timestamp],
+        });
+        let arrivedAt = loc.timestamp;
+        const anchorLat = matchedPlace ? matchedPlace.lat : loc.lat;
+        const anchorLng = matchedPlace ? matchedPlace.lng : loc.lng;
+        const radiusM = matchedPlace ? matchedPlace.radius_m : 100;
+        for (let i = recentPts.length - 1; i >= 0; i--) {
+          const dM =
+            haversineKm(
+              anchorLat,
+              anchorLng,
+              recentPts[i].lat,
+              recentPts[i].lng
+            ) * 1000;
+          if (dM <= radiusM) {
+            arrivedAt = recentPts[i].timestamp;
+          } else {
+            break;
+          }
         }
+
         return {
           id: loc.id,
           name: loc.name,
           color: loc.color,
+          shareHistory: loc.share_history,
           lat: loc.lat,
           lng: loc.lng,
           speedKmh:
             loc.speed != null ? Math.max(0, Math.round(loc.speed * 3.6)) : 0,
           battery: loc.battery != null ? Math.round(loc.battery) : null,
           timestamp: loc.timestamp,
+          arrivedAt,
+          isSavedPlace: Boolean(matchedPlace),
           placeName,
         };
       })
     );
 
-    return NextResponse.json({ members, liveLocations });
+    let memberDaily = null;
+    if (focusMemberId) {
+      const target = members.find((m) => m.id === focusMemberId);
+      if (target && target.share_history) {
+        const startUtc =
+          Date.parse(`${requestedDate}T00:00:00.000Z`) + tzOffsetMin * 60_000;
+        const endUtc = startUtc + 24 * 60 * 60 * 1000 - 1;
+        const pts = await getLocationPoints({
+          memberId: target.id,
+          dateRange: [startUtc, endUtc],
+        });
+        memberDaily = computeDailyAnalytics(
+          requestedDate,
+          pts,
+          savedPlaces,
+          tzOffsetMin
+        );
+        const jSegs = memberDaily.segments.filter(
+          (s): s is JourneySegment => s.type === "journey"
+        );
+        await Promise.all([
+          ...memberDaily.segments.map(async (seg) => {
+            if (seg.type === "stay" && !seg.placeName) {
+              seg.placeName = await reverseGeocodeStop(seg.lat, seg.lng);
+            }
+          }),
+          snapSparseJourneysToRoads(jSegs),
+        ]);
+      }
+    }
+
+    return NextResponse.json({ members, liveLocations, memberDaily });
   } catch (error) {
     console.error("GET /api/members error:", error);
     return NextResponse.json(
@@ -91,6 +169,28 @@ export async function POST(req: NextRequest) {
     console.error("POST /api/members error:", error);
     return NextResponse.json(
       { error: "Failed to add member" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  if (!(await isRequestAuthorized(req))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  try {
+    const body = await req.json();
+    const id = typeof body.id === "string" ? body.id : "";
+    if (!id) {
+      return NextResponse.json({ error: "Invalid id" }, { status: 400 });
+    }
+    await setMemberShareHistory(id, Boolean(body.shareHistory));
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("PATCH /api/members error:", error);
+    return NextResponse.json(
+      { error: "Failed to update member" },
       { status: 500 }
     );
   }

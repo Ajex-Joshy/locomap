@@ -21,7 +21,7 @@ import {
   type StaySegment,
 } from "@/lib/geo";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
-import { BarChart3, Compass, Map as MapIcon } from "lucide-react";
+import { BarChart3, Compass, Map as MapIcon, X } from "lucide-react";
 
 const RECORD_PREF_KEY = "locomap_record_enabled";
 const SPEEDOMETER_PREF_KEY = "locomap_speedometer_enabled";
@@ -91,6 +91,9 @@ export default function LocoMapDashboard() {
   const [memberLocations, setMemberLocations] = useState<MemberLiveLocation[]>(
     []
   );
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [selectedMemberDaily, setSelectedMemberDaily] =
+    useState<DailyAnalytics | null>(null);
   const [focusTarget, setFocusTarget] = useState<{
     lat: number;
     lng: number;
@@ -769,8 +772,67 @@ export default function LocoMapDashboard() {
       method: "DELETE",
       headers,
     });
+    if (selectedMemberId === id) {
+      setSelectedMemberId(null);
+      setSelectedMemberDaily(null);
+    }
     if (selectedDate) fetchAnalytics(selectedDate);
   };
+
+  const handleToggleMemberHistory = async (
+    id: string,
+    shareHistory: boolean
+  ) => {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    await fetch("/api/members", {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ id, shareHistory }),
+    });
+    if (selectedMemberId === id && !shareHistory) {
+      setSelectedMemberDaily(null);
+    }
+    if (selectedDate) fetchAnalytics(selectedDate);
+  };
+
+  const handleInspectMember = useCallback(
+    async (loc: MemberLiveLocation) => {
+      setSelectedMemberId(loc.id);
+      setFocusTarget({ lat: loc.lat, lng: loc.lng, ts: Date.now() });
+      if (!loc.shareHistory) {
+        setSelectedMemberDaily(null);
+        return;
+      }
+      try {
+        const tzOffset = new Date().getTimezoneOffset();
+        const headers: HeadersInit = accessToken
+          ? { Authorization: `Bearer ${accessToken}` }
+          : {};
+        const d = selectedDate || getTodayLocalDate();
+        const res = await fetch(
+          `/api/members?memberId=${encodeURIComponent(loc.id)}&date=${encodeURIComponent(d)}&tzOffset=${tzOffset}`,
+          { headers }
+        );
+        if (res.ok) {
+          const json = (await res.json()) as {
+            memberDaily?: DailyAnalytics | null;
+          };
+          setSelectedMemberDaily(json.memberDaily ?? null);
+        }
+      } catch {
+        setSelectedMemberDaily(null);
+      }
+    },
+    [accessToken, selectedDate]
+  );
+
+  const selectedMemberLoc = useMemo(
+    () => memberLocations.find((m) => m.id === selectedMemberId) ?? null,
+    [memberLocations, selectedMemberId]
+  );
 
   const handleGoogleSignIn = async () => {
     const sb = getSupabaseBrowserClient();
@@ -873,31 +935,134 @@ export default function LocoMapDashboard() {
           showFog={showFog}
           livePosition={livePosition}
           memberLocations={memberLocations}
+          memberRouteSegments={selectedMemberDaily?.segments ?? []}
+          memberRouteColor={selectedMemberLoc?.color ?? "#38bdf8"}
           focusTarget={focusTarget}
           selectedSegmentId={selectedSegmentId}
           onSelectStay={handleNameStay}
+          onSelectMember={handleInspectMember}
         />
 
         {/* Quick Friends & Family Locator Strip */}
         {memberLocations.length > 0 && (
           <div className="pointer-events-auto absolute left-3 top-14 z-20 flex max-w-[calc(100vw-24px)] items-center gap-1.5 overflow-x-auto rounded-full border border-white/[0.08] bg-zinc-950/80 p-1 shadow-xl backdrop-blur-2xl lg:left-[380px] lg:top-4">
-            {memberLocations.map((loc) => (
-              <button
-                key={loc.id}
-                type="button"
-                onClick={() =>
-                  setFocusTarget({ lat: loc.lat, lng: loc.lng, ts: Date.now() })
-                }
-                className="flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/10 transition"
-                title={`Locate ${loc.name}`}
-              >
+            {memberLocations.map((loc) => {
+              const isSelected = loc.id === selectedMemberId;
+              return (
+                <button
+                  key={loc.id}
+                  type="button"
+                  onClick={() =>
+                    isSelected
+                      ? (setSelectedMemberId(null), setSelectedMemberDaily(null))
+                      : handleInspectMember(loc)
+                  }
+                  className={`flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                    isSelected
+                      ? "bg-white/15 text-white"
+                      : "text-zinc-200 hover:bg-white/10"
+                  }`}
+                  title={`Inspect ${loc.name}`}
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: loc.color }}
+                  />
+                  <span>{loc.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Friend Status & Daily Route Card */}
+        {selectedMemberLoc && (
+          <div className="pointer-events-auto absolute bottom-16 left-3 right-3 z-20 rounded-2xl border border-white/[0.1] bg-zinc-950/90 p-3.5 text-zinc-100 shadow-2xl backdrop-blur-2xl sm:left-auto sm:right-4 sm:w-80 lg:bottom-4">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
                 <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: loc.color }}
+                  className="h-2.5 w-2.5 rounded-full"
+                  style={{ backgroundColor: selectedMemberLoc.color }}
                 />
-                <span>{loc.name}</span>
+                <div>
+                  <div className="text-xs font-semibold text-white">
+                    {selectedMemberLoc.name}
+                    {selectedMemberLoc.battery != null && (
+                      <span className="ml-1.5 font-mono text-[10px] text-zinc-400">
+                        {selectedMemberLoc.battery}%
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-zinc-400">
+                    {selectedMemberLoc.speedKmh > 2
+                      ? `Moving · ${selectedMemberLoc.speedKmh} km/h`
+                      : selectedMemberLoc.arrivedAt
+                        ? `Arrived at ${selectedMemberLoc.placeName || "spot"} at ${new Date(
+                            selectedMemberLoc.arrivedAt
+                          ).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}`
+                        : selectedMemberLoc.placeName}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedMemberId(null);
+                  setSelectedMemberDaily(null);
+                }}
+                className="rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
               </button>
-            ))}
+            </div>
+
+            {selectedMemberLoc.shareHistory ? (
+              selectedMemberDaily ? (
+                <div className="mt-2.5 border-t border-white/[0.07] pt-2.5">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-300 tabular-nums">
+                    <span>Today: {selectedMemberDaily.totalKm} km</span>
+                    <span className="text-zinc-500">
+                      {selectedMemberDaily.placesCount} stops ·{" "}
+                      {selectedMemberDaily.movingMinutes}m moving
+                    </span>
+                  </div>
+                  {selectedMemberDaily.segments.length > 0 && (
+                    <div className="mt-2 max-h-24 space-y-1 overflow-y-auto text-[10px] text-zinc-400">
+                      {selectedMemberDaily.segments
+                        .filter((s) => s.type === "stay")
+                        .map((s) => (
+                          <div
+                            key={s.id}
+                            className="flex items-center justify-between"
+                          >
+                            <span className="truncate text-zinc-300">
+                              {s.placeName || "Stop"}
+                            </span>
+                            <span className="shrink-0 font-mono text-zinc-500">
+                              {new Date(s.startTime).toLocaleTimeString([], {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}{" "}
+                              ({s.durationMinutes}m)
+                            </span>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="mt-2 text-[11px] text-zinc-500">
+                  Loading today&apos;s route...
+                </div>
+              )
+            ) : (
+              <div className="mt-2 border-t border-white/[0.07] pt-2 text-[11px] text-zinc-500">
+                Live location only (daily route hidden).
+              </div>
+            )}
           </div>
         )}
       </main>
@@ -1001,6 +1166,7 @@ export default function LocoMapDashboard() {
         onRefreshFuelPrice={handleRefreshFuelPrice}
         members={members}
         onAddMember={handleAddMember}
+        onToggleMemberHistory={handleToggleMemberHistory}
         onDeleteMember={handleDeleteMember}
       />
 

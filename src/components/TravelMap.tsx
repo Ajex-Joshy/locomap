@@ -15,11 +15,14 @@ export interface MemberLiveLocation {
   id: string;
   name: string;
   color: string;
+  shareHistory?: boolean;
   lat: number;
   lng: number;
   speedKmh: number;
   battery: number | null;
   timestamp: number;
+  arrivedAt?: number;
+  isSavedPlace?: boolean;
   placeName: string | null;
 }
 
@@ -30,9 +33,12 @@ interface TravelMapProps {
   showFog: boolean;
   livePosition: { lat: number; lng: number; accuracy?: number } | null;
   memberLocations?: MemberLiveLocation[];
+  memberRouteSegments?: TimelineSegment[];
+  memberRouteColor?: string;
   focusTarget?: { lat: number; lng: number; ts: number } | null;
   selectedSegmentId?: string | null;
   onSelectStay?: (stay: StaySegment) => void;
+  onSelectMember?: (loc: MemberLiveLocation) => void;
 }
 
 const MODE_COLORS: Record<TransportMode, string> = {
@@ -50,9 +56,12 @@ export default function TravelMap({
   showFog,
   livePosition,
   memberLocations = [],
+  memberRouteSegments = [],
+  memberRouteColor = "#38bdf8",
   focusTarget,
   selectedSegmentId,
   onSelectStay,
+  onSelectMember,
 }: TravelMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -197,6 +206,26 @@ export default function TravelMap({
           "line-color": "#ffffff",
           "line-width": 9,
           "line-opacity": 0.45,
+        },
+      });
+
+      map.addSource("member-route", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      });
+
+      map.addLayer({
+        id: "member-route-line",
+        type: "line",
+        source: "member-route",
+        layout: {
+          "line-join": "round",
+          "line-cap": "round",
+        },
+        paint: {
+          "line-color": ["get", "color"],
+          "line-width": 4,
+          "line-opacity": 0.9,
         },
       });
 
@@ -495,15 +524,43 @@ export default function TravelMap({
           : loc.placeName || formatAgo(loc.timestamp);
       const batt = loc.battery != null ? ` · ${loc.battery}%` : "";
       el.innerHTML = `<span class="h-2.5 w-2.5 rounded-full shrink-0" style="background:${loc.color}; box-shadow: 0 0 8px ${loc.color};"></span><span>${loc.name}</span><span class="text-[10px] text-zinc-400">${sub}${batt}</span>`;
-      el.onclick = () =>
+      el.onclick = () => {
         map.flyTo({ center: [loc.lng, loc.lat], zoom: 15, duration: 700 });
+        onSelectMember?.(loc);
+      };
 
       const marker = new maplibregl.Marker({ element: el })
         .setLngLat([loc.lng, loc.lat])
         .addTo(map);
       memberMarkersRef.current.push(marker);
     }
-  }, [memberLocations]);
+  }, [memberLocations, onSelectMember]);
+
+  // Render selected friend's daily route on the map
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !isMapLoadedRef.current) return;
+    const src = map.getSource("member-route") as
+      | maplibregl.GeoJSONSource
+      | undefined;
+    if (!src) return;
+
+    const journeys = memberRouteSegments.filter(
+      (s): s is JourneySegment => s.type === "journey"
+    );
+    const features = journeys
+      .filter((j) => j.points.length >= 2)
+      .map((j) => ({
+        type: "Feature" as const,
+        properties: { color: memberRouteColor },
+        geometry: {
+          type: "LineString" as const,
+          coordinates: j.points.map((p) => [p.lng, p.lat]),
+        },
+      }));
+
+    src.setData({ type: "FeatureCollection", features });
+  }, [memberRouteSegments, memberRouteColor]);
 
   // Fly to focused friend/place
   useEffect(() => {

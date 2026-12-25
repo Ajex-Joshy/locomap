@@ -39,6 +39,7 @@ export interface MemberRow {
   name: string;
   color: string;
   token: string;
+  share_history: boolean;
   created_at: number;
 }
 
@@ -184,9 +185,19 @@ function getSqlite(): DatabaseSync {
       name TEXT NOT NULL,
       color TEXT NOT NULL,
       token TEXT NOT NULL UNIQUE,
+      share_history INTEGER NOT NULL DEFAULT 1,
       created_at INTEGER NOT NULL
     );
   `);
+
+  const memberCols = db
+    .prepare(`PRAGMA table_info(members)`)
+    .all() as { name: string }[];
+  if (!memberCols.some((c) => c.name === "share_history")) {
+    db.exec(
+      `ALTER TABLE members ADD COLUMN share_history INTEGER NOT NULL DEFAULT 1;`
+    );
+  }
 
   // Safe migration for existing SQLite databases
   const cols = db
@@ -294,8 +305,12 @@ async function getPg(): Promise<Pool> {
         name TEXT NOT NULL,
         color TEXT NOT NULL,
         token TEXT NOT NULL UNIQUE,
+        share_history BOOLEAN NOT NULL DEFAULT TRUE,
         created_at BIGINT NOT NULL
       );
+
+      ALTER TABLE members
+        ADD COLUMN IF NOT EXISTS share_history BOOLEAN NOT NULL DEFAULT TRUE;
 
       ALTER TABLE location_points
         ADD COLUMN IF NOT EXISTS member_id TEXT NOT NULL DEFAULT 'me';
@@ -824,13 +839,22 @@ export async function getMembers(): Promise<MemberRow[]> {
       name: String(r.name),
       color: String(r.color),
       token: String(r.token),
+      share_history: r.share_history !== false,
       created_at: Number(r.created_at),
     }));
   }
   const db = getSqlite();
-  return db
+  const rows = db
     .prepare(`SELECT * FROM members ORDER BY created_at ASC`)
-    .all() as unknown as MemberRow[];
+    .all() as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: String(r.id),
+    name: String(r.name),
+    color: String(r.color),
+    token: String(r.token),
+    share_history: r.share_history !== 0 && r.share_history !== false,
+    created_at: Number(r.created_at),
+  }));
 }
 
 export async function getMemberByToken(
@@ -850,14 +874,23 @@ export async function getMemberByToken(
       name: String(r.name),
       color: String(r.color),
       token: String(r.token),
+      share_history: r.share_history !== false,
       created_at: Number(r.created_at),
     };
   }
   const db = getSqlite();
-  const row = db
+  const r = db
     .prepare(`SELECT * FROM members WHERE token = ? LIMIT 1`)
-    .get(token) as unknown as MemberRow | undefined;
-  return row ?? null;
+    .get(token) as Record<string, unknown> | undefined;
+  if (!r) return null;
+  return {
+    id: String(r.id),
+    name: String(r.name),
+    color: String(r.color),
+    token: String(r.token),
+    share_history: r.share_history !== 0 && r.share_history !== false,
+    created_at: Number(r.created_at),
+  };
 }
 
 export async function createMember(
@@ -872,17 +905,43 @@ export async function createMember(
   if (getPostgresUrl()) {
     const pool = await getPg();
     await pool.query(
-      `INSERT INTO members (id, name, color, token, created_at) VALUES ($1, $2, $3, $4, $5)`,
+      `INSERT INTO members (id, name, color, token, share_history, created_at) VALUES ($1, $2, $3, $4, TRUE, $5)`,
       [id, cleanName, color, token, now]
     );
   } else {
     const db = getSqlite();
     db.prepare(
-      `INSERT INTO members (id, name, color, token, created_at) VALUES (?, ?, ?, ?, ?)`
+      `INSERT INTO members (id, name, color, token, share_history, created_at) VALUES (?, ?, ?, ?, 1, ?)`
     ).run(id, cleanName, color, token, now);
   }
 
-  return { id, name: cleanName, color, token, created_at: now };
+  return {
+    id,
+    name: cleanName,
+    color,
+    token,
+    share_history: true,
+    created_at: now,
+  };
+}
+
+export async function setMemberShareHistory(
+  id: string,
+  shareHistory: boolean
+): Promise<void> {
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    await pool.query(
+      `UPDATE members SET share_history = $1 WHERE id = $2`,
+      [shareHistory, id]
+    );
+    return;
+  }
+  const db = getSqlite();
+  db.prepare(`UPDATE members SET share_history = ? WHERE id = ?`).run(
+    shareHistory ? 1 : 0,
+    id
+  );
 }
 
 export async function deleteMember(id: string): Promise<void> {
