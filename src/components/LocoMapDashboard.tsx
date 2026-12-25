@@ -1130,6 +1130,11 @@ export default function LocoMapDashboard() {
         isTracking={isTracking}
         isOnline={isOnline}
         offlineCount={offlineQueue.length}
+        lowFuelKmLeft={
+          fuelData?.settings.enabled
+            ? fuelData.summary.estimatedRangeLeftKm
+            : null
+        }
         showFog={showFog}
         onToggleFog={() => setShowFog((v) => !v)}
         onOpenSettings={() => setIsImportOpen(true)}

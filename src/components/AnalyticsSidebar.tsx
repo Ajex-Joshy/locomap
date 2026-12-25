@@ -92,7 +92,14 @@ export interface FuelDashboardData {
     monthLiters: number;
     kmSinceLastFill: number;
     actualMileageKmPerL: number | null;
+    costPerKm?: number;
     estimatedRangeLeftKm: number | null;
+    mileageHistory?: {
+      date: string;
+      km: number;
+      liters: number;
+      kmPerL: number;
+    }[];
   };
 }
 
@@ -779,9 +786,9 @@ export default function AnalyticsSidebar({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-3 divide-x divide-white/[0.07] rounded-xl border border-white/[0.07] bg-white/[0.02] py-2 text-center">
+                <div className="grid grid-cols-4 divide-x divide-white/[0.07] rounded-xl border border-white/[0.07] bg-white/[0.02] py-2 text-center">
                   <div>
-                    <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                    <div className="text-[9px] uppercase tracking-wider text-zinc-500">
                       Month
                     </div>
                     <div className="mt-0.5 text-xs font-semibold text-amber-300 tabular-nums">
@@ -789,28 +796,95 @@ export default function AnalyticsSidebar({
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                    <div className="text-[9px] uppercase tracking-wider text-zinc-500">
                       Since Fill
                     </div>
                     <div className="mt-0.5 text-xs font-semibold text-zinc-200 tabular-nums">
-                      {fuelData.summary.kmSinceLastFill} km
+                      {fuelData.summary.kmSinceLastFill}km
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                      {fuelData.summary.actualMileageKmPerL
-                        ? "Real Avg"
-                        : "Range"}
+                    <div className="text-[9px] uppercase tracking-wider text-zinc-500">
+                      Cost/km
                     </div>
-                    <div className="mt-0.5 text-xs font-semibold text-emerald-300 tabular-nums">
-                      {fuelData.summary.actualMileageKmPerL
-                        ? `${fuelData.summary.actualMileageKmPerL} km/L`
-                        : fuelData.summary.estimatedRangeLeftKm != null
-                          ? `~${fuelData.summary.estimatedRangeLeftKm} km`
-                          : `${fuelData.settings.mileageKmPerL} km/L`}
+                    <div className="mt-0.5 text-xs font-semibold text-zinc-200 tabular-nums">
+                      ₹{fuelData.summary.costPerKm ?? "—"}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[9px] uppercase tracking-wider text-zinc-500">
+                      Range
+                    </div>
+                    <div
+                      className={`mt-0.5 text-xs font-semibold tabular-nums ${
+                        fuelData.summary.estimatedRangeLeftKm != null &&
+                        fuelData.summary.estimatedRangeLeftKm <= 35
+                          ? "text-rose-400"
+                          : "text-emerald-300"
+                      }`}
+                    >
+                      {fuelData.summary.estimatedRangeLeftKm != null
+                        ? `~${fuelData.summary.estimatedRangeLeftKm}km`
+                        : `${fuelData.settings.mileageKmPerL}km/L`}
                     </div>
                   </div>
                 </div>
+
+                {fuelData.summary.estimatedRangeLeftKm != null &&
+                  fuelData.summary.estimatedRangeLeftKm <= 35 && (
+                    <div className="mt-2 flex items-center justify-between rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200">
+                      <span className="font-medium">Low Fuel Alert</span>
+                      <span className="font-mono tabular-nums">
+                        ~{fuelData.summary.estimatedRangeLeftKm} km left
+                      </span>
+                    </div>
+                  )}
+
+                {fuelData.summary.mileageHistory &&
+                  fuelData.summary.mileageHistory.length > 0 && (() => {
+                    const hist = fuelData.summary.mileageHistory!;
+                    const maxM = Math.max(1, ...hist.map((h) => h.kmPerL));
+                    return (
+                      <div className="mt-3 rounded-xl border border-white/[0.06] bg-white/[0.02] p-2.5">
+                        <div className="mb-2 flex items-center justify-between text-[10px]">
+                          <span className="font-medium text-zinc-300">
+                            Mileage Trend
+                          </span>
+                          <span className="text-emerald-300 tabular-nums">
+                            Latest: {hist[hist.length - 1].kmPerL} km/L
+                          </span>
+                        </div>
+                        <div className="flex h-12 items-end gap-1.5">
+                          {hist.map((h, idx) => {
+                            const pct = Math.max(
+                              18,
+                              Math.round((h.kmPerL / maxM) * 100)
+                            );
+                            return (
+                              <div
+                                key={`${h.date}-${idx}`}
+                                title={`${h.date}: ${h.kmPerL} km/L (${h.km} km / ${h.liters}L)`}
+                                className="flex flex-1 flex-col items-center gap-1"
+                              >
+                                <span className="text-[9px] font-mono text-zinc-300 tabular-nums">
+                                  {h.kmPerL}
+                                </span>
+                                <div className="flex h-7 w-full items-end">
+                                  <div
+                                    className="w-full rounded-sm bg-emerald-400/80"
+                                    style={{ height: `${pct}%` }}
+                                  />
+                                </div>
+                                <span className="text-[8px] font-mono text-zinc-500">
+                                  {h.date}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                 {fuelData.logs.length > 0 && (
                   <div className="mt-2.5 space-y-1.5">

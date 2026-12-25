@@ -74,23 +74,52 @@ export async function GET(req: NextRequest) {
       kmSinceLastFill = sumFuelDrivingKm(stats);
     }
 
-    // Actual mileage between latest 2 full-tank refuels (excluding passenger rides)
-    let actualMileageKmPerL: number | null = null;
+    // Actual mileage between consecutive full-tank refuels (excluding passenger rides)
     const fullLogs = logs.filter((l) => l.is_full_tank);
-    if (fullLogs.length >= 2) {
-      const newer = fullLogs[0];
-      const older = fullLogs[1];
+    const mileageHistory: {
+      date: string;
+      km: number;
+      liters: number;
+      kmPerL: number;
+    }[] = [];
+
+    for (let i = 0; i < fullLogs.length - 1 && mileageHistory.length < 6; i++) {
+      const newer = fullLogs[i];
+      const older = fullLogs[i + 1];
       const pts = allPoints.filter(
         (p) => p.timestamp >= older.timestamp && p.timestamp <= newer.timestamp
       );
-      const stats = computeDailyAnalytics("full-tank-span", pts, places, tzOffsetMin);
+      const stats = computeDailyAnalytics(
+        `span-${i}`,
+        pts,
+        places,
+        tzOffsetMin
+      );
       const spanFuelKm = sumFuelDrivingKm(stats);
       if (spanFuelKm > 1 && newer.liters > 0) {
-        actualMileageKmPerL = Number((spanFuelKm / newer.liters).toFixed(1));
+        mileageHistory.push({
+          date: new Date(newer.timestamp - tzOffsetMin * 60_000)
+            .toISOString()
+            .slice(5, 10),
+          km: Number(spanFuelKm.toFixed(1)),
+          liters: newer.liters,
+          kmPerL: Number((spanFuelKm / newer.liters).toFixed(1)),
+        });
       }
     }
+    mileageHistory.reverse(); // chronological oldest -> newest
+
+    const actualMileageKmPerL =
+      mileageHistory.length > 0
+        ? mileageHistory[mileageHistory.length - 1].kmPerL
+        : null;
 
     const effectiveMileage = actualMileageKmPerL || settings.mileageKmPerL;
+    const activePrice =
+      settings.fuelType === "diesel"
+        ? settings.dieselPrice
+        : settings.petrolPrice;
+    const costPerKm = Number((activePrice / effectiveMileage).toFixed(2));
     const maxTankRangeKm = Math.round(settings.tankSizeL * effectiveMileage);
     const estimatedRangeLeftKm =
       logs.length > 0
@@ -105,7 +134,9 @@ export async function GET(req: NextRequest) {
         monthLiters: Number(monthLiters.toFixed(2)),
         kmSinceLastFill: Number(kmSinceLastFill.toFixed(2)),
         actualMileageKmPerL,
+        costPerKm,
         estimatedRangeLeftKm,
+        mileageHistory,
       },
     });
   } catch (error) {

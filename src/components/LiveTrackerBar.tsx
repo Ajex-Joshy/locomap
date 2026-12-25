@@ -6,12 +6,14 @@ import {
   Settings,
   LogOut,
   WifiOff,
+  Fuel,
 } from "lucide-react";
 
 interface LiveTrackerBarProps {
   isTracking: boolean;
   isOnline: boolean;
   offlineCount: number;
+  lowFuelKmLeft?: number | null;
   showFog: boolean;
   onToggleFog: () => void;
   onOpenSettings: () => void;
@@ -23,6 +25,7 @@ export default function LiveTrackerBar({
   isTracking,
   isOnline,
   offlineCount,
+  lowFuelKmLeft,
   showFog,
   onToggleFog,
   onOpenSettings,
@@ -39,6 +42,17 @@ export default function LiveTrackerBar({
         >
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
           <span>REC</span>
+        </button>
+      )}
+
+      {lowFuelKmLeft != null && lowFuelKmLeft <= 35 && (
+        <button
+          onClick={onOpenSettings}
+          className="flex items-center gap-1 rounded-full bg-rose-500/15 border border-rose-500/30 px-2.5 py-1 text-[11px] font-medium text-rose-300 tabular-nums"
+          title="Low Fuel Alert — tap to check settings or log fuel"
+        >
+          <Fuel className="h-3 w-3" />
+          <span>~{lowFuelKmLeft}km</span>
         </button>
       )}
 
