@@ -170,12 +170,12 @@ export default function ImportSyncModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-0 backdrop-blur-md sm:p-4"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-zinc-950/95 text-zinc-100 shadow-[0_24px_64px_rgba(0,0,0,0.8)]"
+        className="flex h-dvh w-full flex-col overflow-hidden bg-zinc-950 text-zinc-100 sm:h-auto sm:max-h-[85dvh] sm:max-w-md sm:rounded-2xl sm:border sm:border-white/[0.08] sm:bg-zinc-950/95 sm:shadow-[0_24px_64px_rgba(0,0,0,0.8)]"
       >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between px-5 pt-4 pb-3">
