@@ -139,7 +139,7 @@ export function inferTransportMode(
 }
 
 /**
- * Filters out low-accuracy points (>55m), unrealistic GPS teleport spikes (>350 km/h),
+ * Filters out low-accuracy points (>100m), unrealistic GPS teleport spikes (>350 km/h),
  * and high-frequency indoor micro-jitter (<10m within 45s while stationary).
  */
 export function filterCleanPoints(points: RawPoint[]): RawPoint[] {
@@ -148,7 +148,7 @@ export function filterCleanPoints(points: RawPoint[]): RawPoint[] {
 
   for (let idx = 0; idx < sorted.length; idx++) {
     const pt = sorted[idx];
-    if (pt.accuracy != null && pt.accuracy > 55) continue;
+    if (pt.accuracy != null && pt.accuracy > 100) continue;
 
     if (cleaned.length > 0) {
       const prev = cleaned[cleaned.length - 1];
@@ -305,6 +305,8 @@ export function segmentDayTimeline(
 
       if (dtMs > MAX_IDLE_GAP_MS) {
         emitJourneyChunk(chunk);
+        const gapSpeedKmh = gapKm / (dtMs / 3_600_000);
+
         if (gapKm <= 0.15) {
           // Stationary overnight/idle gap -> emit as a Stay
           const centerLat = (prev.lat + curr.lat) / 2;
@@ -323,8 +325,32 @@ export function segmentDayTimeline(
             placeCategory: matched?.category,
             isCustomPlace: Boolean(matched),
           });
+        } else if (gapSpeedKmh < 5) {
+          // Quiet stop at `prev` followed by departure to `curr`
+          const estTravelMs = Math.min(
+            Math.round(dtMs * 0.25),
+            Math.max(60_000, Math.round((gapKm / 18) * 3_600_000))
+          );
+          const stayEnd = curr.timestamp - estTravelMs;
+          if (stayEnd - prev.timestamp >= MIN_STAY_MS) {
+            const matched = matchSavedPlace(prev.lat, prev.lng, savedPlaces);
+            segments.push({
+              type: "stay",
+              id: `stay-${prev.timestamp}`,
+              lat: Number(prev.lat.toFixed(6)),
+              lng: Number(prev.lng.toFixed(6)),
+              startTime: prev.timestamp,
+              endTime: stayEnd,
+              durationMinutes: Math.round((stayEnd - prev.timestamp) / 60_000),
+              pointCount: 1,
+              placeName: matched?.name,
+              placeCategory: matched?.category,
+              isCustomPlace: Boolean(matched),
+            });
+          }
+          emitJourneyChunk([{ ...prev, timestamp: stayEnd }, curr]);
         } else {
-          // Sparse real movement across a long gap: keep as a short 2-pt segment
+          // Sparse real movement across a long gap
           emitJourneyChunk([prev, curr]);
         }
         chunk = [curr];
