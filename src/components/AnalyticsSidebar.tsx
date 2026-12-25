@@ -458,43 +458,6 @@ export default function AnalyticsSidebar({
               </div>
             </div>
 
-            {/* Stacked Mode Breakdown */}
-            {daily && daily.totalKm > 0 && activeModes.length > 0 && (
-              <div>
-                <div className="flex h-2 w-full overflow-hidden rounded-full bg-white/[0.06]">
-                  {activeModes.map((mode) => {
-                    const km = daily.kmByMode[mode] || 0;
-                    const pct = (km / daily.totalKm) * 100;
-                    return (
-                      <div
-                        key={mode}
-                        className={`${MODE_META[mode].bg} h-full transition-all`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    );
-                  })}
-                </div>
-                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
-                  {activeModes.map((mode) => {
-                    const km = daily.kmByMode[mode] || 0;
-                    const meta = MODE_META[mode];
-                    return (
-                      <span
-                        key={mode}
-                        className="flex items-center gap-1.5 text-[11px] text-zinc-400 tabular-nums"
-                      >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${meta.bg}`}
-                        />
-                        <span className="text-zinc-300">{meta.label}</span>
-                        <span>{km} km</span>
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
             {/* 24-Hour Time-of-Day Movement Graph */}
             {daily && daily.totalKm > 0 && (
               <div className="border-t border-white/[0.06] pt-4">
