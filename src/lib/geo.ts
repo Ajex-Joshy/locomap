@@ -312,10 +312,10 @@ export function segmentDayTimeline(
       const gapKm = haversineKm(prev.lat, prev.lng, curr.lat, curr.lng);
 
       if (dtMs > MAX_IDLE_GAP_MS) {
-        emitJourneyChunk(chunk);
         const gapSpeedKmh = gapKm / (dtMs / 3_600_000);
 
         if (gapKm <= 0.15) {
+          emitJourneyChunk(chunk);
           // Stationary overnight/idle gap -> emit as a Stay
           const centerLat = (prev.lat + curr.lat) / 2;
           const centerLng = (prev.lng + curr.lng) / 2;
@@ -333,7 +333,9 @@ export function segmentDayTimeline(
             placeCategory: matched?.category,
             isCustomPlace: Boolean(matched),
           });
+          chunk = [curr];
         } else if (gapSpeedKmh < 5) {
+          emitJourneyChunk(chunk);
           // Quiet stop at `prev` followed by departure to `curr`
           const estTravelMs = Math.min(
             Math.round(dtMs * 0.25),
@@ -357,11 +359,11 @@ export function segmentDayTimeline(
             });
           }
           emitJourneyChunk([{ ...prev, timestamp: stayEnd }, curr]);
+          chunk = [curr];
         } else {
-          // Sparse real movement across a long gap
-          emitJourneyChunk([prev, curr]);
+          // Moving across a sparse ping gap (>= 5 km/h) -> keep as one continuous journey
+          chunk.push(curr);
         }
-        chunk = [curr];
       } else {
         chunk.push(curr);
       }
@@ -498,6 +500,25 @@ export function segmentDayTimeline(
         prevPrev.pointCount += seg.pointCount;
         continue;
       }
+    }
+
+    if (seg.type === "journey" && prev?.type === "journey") {
+      // Merge consecutive journeys that have no Stay between them
+      prev.endTime = seg.endTime;
+      prev.durationMinutes = Math.max(
+        1,
+        Math.round((prev.endTime - prev.startTime) / 60_000)
+      );
+      prev.distanceKm = Number((prev.distanceKm + seg.distanceKm).toFixed(2));
+      prev.maxSpeedKmh = Math.max(prev.maxSpeedKmh, seg.maxSpeedKmh);
+      prev.points = [...prev.points, ...seg.points.slice(1)];
+      prev.avgSpeedKmh = Number(
+        (prev.distanceKm / (prev.durationMinutes / 60)).toFixed(1)
+      );
+      if (prev.mode === "walking" && seg.mode !== "walking") {
+        prev.mode = seg.mode;
+      }
+      continue;
     }
 
     merged.push(seg);
