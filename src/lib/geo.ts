@@ -139,7 +139,7 @@ export function inferTransportMode(
 }
 
 /**
- * Filters out low-accuracy points (>80m), unrealistic GPS teleport spikes (>350 km/h),
+ * Filters out low-accuracy points (>55m), unrealistic GPS teleport spikes (>350 km/h),
  * and high-frequency indoor micro-jitter (<10m within 45s while stationary).
  */
 export function filterCleanPoints(points: RawPoint[]): RawPoint[] {
@@ -148,7 +148,7 @@ export function filterCleanPoints(points: RawPoint[]): RawPoint[] {
 
   for (let idx = 0; idx < sorted.length; idx++) {
     const pt = sorted[idx];
-    if (pt.accuracy != null && pt.accuracy > 80) continue;
+    if (pt.accuracy != null && pt.accuracy > 55) continue;
 
     if (cleaned.length > 0) {
       const prev = cleaned[cleaned.length - 1];
@@ -219,11 +219,10 @@ export function segmentDayTimeline(
   let i = 0;
   let journeyBuffer: RawPoint[] = [];
 
-  const flushJourney = () => {
-    if (journeyBuffer.length < 2) {
-      journeyBuffer = [];
-      return;
-    }
+  const MAX_IDLE_GAP_MS = 10 * 60 * 1000; // 10 minutes
+
+  const emitJourneyChunk = (chunk: RawPoint[]) => {
+    if (chunk.length < 2) return;
     let distanceKm = 0;
     let maxSpeedKmh = 0;
     const ptsWithSpeed: {
@@ -233,11 +232,11 @@ export function segmentDayTimeline(
       speedKmh: number;
     }[] = [];
 
-    for (let k = 0; k < journeyBuffer.length; k++) {
-      const curr = journeyBuffer[k];
+    for (let k = 0; k < chunk.length; k++) {
+      const curr = chunk[k];
       let speedKmh = curr.speed != null ? curr.speed * 3.6 : 0;
       if (k > 0) {
-        const prev = journeyBuffer[k - 1];
+        const prev = chunk[k - 1];
         const segKm = haversineKm(prev.lat, prev.lng, curr.lat, curr.lng);
         distanceKm += segKm;
         const dtHours = (curr.timestamp - prev.timestamp) / 3_600_000;
@@ -256,26 +255,84 @@ export function segmentDayTimeline(
       });
     }
 
-    const startTime = journeyBuffer[0].timestamp;
-    const endTime = journeyBuffer[journeyBuffer.length - 1].timestamp;
+    const startPt = chunk[0];
+    const endPt = chunk[chunk.length - 1];
+    const netDisplacementKm = haversineKm(
+      startPt.lat,
+      startPt.lng,
+      endPt.lat,
+      endPt.lng
+    );
+    const startTime = startPt.timestamp;
+    const endTime = endPt.timestamp;
     const durationMinutes = Math.max(1, (endTime - startTime) / 60_000);
     const avgSpeedKmh =
       durationMinutes > 0 ? distanceKm / (durationMinutes / 60) : 0;
 
-    if (distanceKm >= 0.03) {
-      segments.push({
-        type: "journey",
-        id: `journey-${startTime}`,
-        startTime,
-        endTime,
-        durationMinutes: Math.round(durationMinutes),
-        distanceKm: Number(distanceKm.toFixed(2)),
-        avgSpeedKmh: Number(avgSpeedKmh.toFixed(1)),
-        maxSpeedKmh: Number(maxSpeedKmh.toFixed(1)),
-        mode: inferTransportMode(avgSpeedKmh, maxSpeedKmh),
-        points: ptsWithSpeed,
-      });
+    // Ignore stationary indoor jitter loops that go nowhere
+    if (distanceKm < 0.05) return;
+    if (durationMinutes > 5 && netDisplacementKm < 0.04 && distanceKm < 0.3) {
+      return;
     }
+
+    segments.push({
+      type: "journey",
+      id: `journey-${startTime}`,
+      startTime,
+      endTime,
+      durationMinutes: Math.round(durationMinutes),
+      distanceKm: Number(distanceKm.toFixed(2)),
+      avgSpeedKmh: Number(avgSpeedKmh.toFixed(1)),
+      maxSpeedKmh: Number(maxSpeedKmh.toFixed(1)),
+      mode: inferTransportMode(avgSpeedKmh, maxSpeedKmh),
+      points: ptsWithSpeed,
+    });
+  };
+
+  const flushJourney = () => {
+    if (journeyBuffer.length < 2) {
+      journeyBuffer = [];
+      return;
+    }
+
+    // Split on >10-minute idle gaps so sleeping/stationary periods never count as moving time
+    let chunk: RawPoint[] = [journeyBuffer[0]];
+    for (let k = 1; k < journeyBuffer.length; k++) {
+      const prev = journeyBuffer[k - 1];
+      const curr = journeyBuffer[k];
+      const dtMs = curr.timestamp - prev.timestamp;
+      const gapKm = haversineKm(prev.lat, prev.lng, curr.lat, curr.lng);
+
+      if (dtMs > MAX_IDLE_GAP_MS) {
+        emitJourneyChunk(chunk);
+        if (gapKm <= 0.15) {
+          // Stationary overnight/idle gap -> emit as a Stay
+          const centerLat = (prev.lat + curr.lat) / 2;
+          const centerLng = (prev.lng + curr.lng) / 2;
+          const matched = matchSavedPlace(centerLat, centerLng, savedPlaces);
+          segments.push({
+            type: "stay",
+            id: `stay-${prev.timestamp}`,
+            lat: Number(centerLat.toFixed(6)),
+            lng: Number(centerLng.toFixed(6)),
+            startTime: prev.timestamp,
+            endTime: curr.timestamp,
+            durationMinutes: Math.round(dtMs / 60_000),
+            pointCount: 2,
+            placeName: matched?.name,
+            placeCategory: matched?.category,
+            isCustomPlace: Boolean(matched),
+          });
+        } else {
+          // Sparse real movement across a long gap: keep as a short 2-pt segment
+          emitJourneyChunk([prev, curr]);
+        }
+        chunk = [curr];
+      } else {
+        chunk.push(curr);
+      }
+    }
+    emitJourneyChunk(chunk);
     journeyBuffer = [];
   };
 
