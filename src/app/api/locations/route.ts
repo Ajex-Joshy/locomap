@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   deleteLocationPoints,
   getLocationPoints,
+  getMemberByToken,
   insertLocationPoints,
   NewLocationPoint,
 } from "@/lib/db";
@@ -69,9 +70,14 @@ function normalizePoint(raw: IncomingPoint): NewLocationPoint | null {
 }
 
 export async function POST(req: NextRequest) {
-  if (!(await isRequestAuthorized(req))) {
+  const urlToken = new URL(req.url).searchParams.get("token");
+  const matchedMember = urlToken ? await getMemberByToken(urlToken) : null;
+
+  if (!matchedMember && !(await isRequestAuthorized(req))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+
+  const memberId = matchedMember ? matchedMember.id : "me";
 
   try {
     const body = await req.json();
@@ -88,7 +94,8 @@ export async function POST(req: NextRequest) {
 
     const normalized = rawList
       .map(normalizePoint)
-      .filter((pt): pt is NewLocationPoint => pt !== null);
+      .filter((pt): pt is NewLocationPoint => pt !== null)
+      .map((pt) => ({ ...pt, member_id: memberId }));
 
     const inserted = await insertLocationPoints(normalized);
 

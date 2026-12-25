@@ -15,8 +15,9 @@ import {
   Plus,
   Gauge,
   Fuel,
+  Users,
 } from "lucide-react";
-import type { FuelSettings } from "@/lib/db";
+import type { FuelSettings, MemberRow } from "@/lib/db";
 
 export interface SavedPlaceItem {
   id: number;
@@ -47,6 +48,9 @@ interface ImportSyncModalProps {
   fuelSettings: FuelSettings;
   onSaveFuelSettings: (next: Partial<FuelSettings>) => Promise<void>;
   onRefreshFuelPrice: () => Promise<void>;
+  members: MemberRow[];
+  onAddMember: (name: string) => Promise<void>;
+  onDeleteMember: (id: string) => Promise<void>;
 }
 
 export default function ImportSyncModal({
@@ -70,11 +74,17 @@ export default function ImportSyncModal({
   fuelSettings,
   onSaveFuelSettings,
   onRefreshFuelPrice,
+  members,
+  onAddMember,
+  onDeleteMember,
 }: ImportSyncModalProps) {
   const [status, setStatus] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedMemberId, setCopiedMemberId] = useState<string | null>(null);
   const [showAddPlace, setShowAddPlace] = useState(false);
+  const [showAddMember, setShowAddMember] = useState(false);
+  const [newMemberName, setNewMemberName] = useState("");
   const [customPlaceName, setCustomPlaceName] = useState("");
 
   if (!isOpen) return null;
@@ -369,6 +379,127 @@ export default function ImportSyncModal({
               </div>
             </div>
           )}
+
+          {/* Friends & Family Real-Time Circle */}
+          <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
+                  <Users className="h-3.5 w-3.5 text-sky-400" />
+                  Friends & Family ({members.length})
+                </div>
+                <p className="mt-0.5 text-[11px] text-zinc-400">
+                  Add people and share their private OwnTracks URL.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddMember((v) => !v)}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sky-500 text-zinc-950 hover:bg-sky-400 transition"
+                title="Add friend or family member"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </div>
+
+            {showAddMember && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newMemberName.trim()) return;
+                  setLoading(true);
+                  setStatus(null);
+                  try {
+                    await onAddMember(newMemberName.trim());
+                    setStatus(
+                      `Added ${newMemberName.trim()}! Copy their OwnTracks URL below.`
+                    );
+                    setNewMemberName("");
+                    setShowAddMember(false);
+                  } catch {
+                    setStatus("Failed to add member.");
+                  } finally {
+                    setLoading(false);
+                  }
+                }}
+                className="mt-3 flex gap-1.5 border-t border-white/[0.06] pt-3"
+              >
+                <input
+                  type="text"
+                  value={newMemberName}
+                  onChange={(e) => setNewMemberName(e.target.value)}
+                  placeholder="Name (e.g. Bismon, Mom)..."
+                  className="flex-1 rounded-lg border border-white/10 bg-zinc-950 px-2.5 py-1 text-xs text-white outline-none focus:border-sky-400"
+                />
+                <button
+                  type="submit"
+                  disabled={loading || !newMemberName.trim()}
+                  className="rounded-lg bg-sky-500 px-3 py-1 text-xs font-semibold text-zinc-950 hover:bg-sky-400 disabled:opacity-50"
+                >
+                  Add
+                </button>
+              </form>
+            )}
+
+            {members.length > 0 && (
+              <div className="mt-3 space-y-1.5 border-t border-white/[0.06] pt-2.5">
+                {members.map((m) => {
+                  const mUrl =
+                    typeof window !== "undefined"
+                      ? `${window.location.origin}/api/locations?token=${m.token}`
+                      : `/api/locations?token=${m.token}`;
+                  return (
+                    <div
+                      key={m.id}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-xs"
+                    >
+                      <div className="flex items-center gap-2 truncate">
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: m.color }}
+                        />
+                        <span className="truncate font-medium text-zinc-200">
+                          {m.name}
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(mUrl);
+                            setCopiedMemberId(m.id);
+                            setTimeout(() => setCopiedMemberId(null), 1800);
+                          }}
+                          className="flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] text-sky-300 hover:bg-white/10"
+                          title="Copy OwnTracks URL for this person"
+                        >
+                          {copiedMemberId === m.id ? (
+                            <>
+                              <Check className="h-2.5 w-2.5 text-emerald-400" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-2.5 w-2.5" />
+                              Copy URL
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteMember(m.id)}
+                          className="rounded p-1 text-zinc-500 hover:text-rose-400 transition"
+                          title={`Remove ${m.name}`}
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           {/* Saved Places Manager */}
           <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5">

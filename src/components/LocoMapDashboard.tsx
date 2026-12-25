@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import TravelMap from "./TravelMap";
+import TravelMap, { type MemberLiveLocation } from "./TravelMap";
 import AnalyticsSidebar, {
   type FuelDashboardData,
   type MonthlyWeek,
@@ -12,7 +12,7 @@ import ImportSyncModal, { type SavedPlaceItem } from "./ImportSyncModal";
 import ActionModal, { type ActionModalConfig } from "./ActionModal";
 import SpeedometerGauge from "./SpeedometerGauge";
 import FuelLogModal from "./FuelLogModal";
-import type { FuelSettings } from "@/lib/db";
+import type { FuelSettings, MemberRow } from "@/lib/db";
 import {
   computeDailyAnalytics,
   type DailyAnalytics,
@@ -89,6 +89,15 @@ export default function LocoMapDashboard() {
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isFuelModalOpen, setIsFuelModalOpen] = useState(false);
   const [fuelData, setFuelData] = useState<FuelDashboardData | null>(null);
+  const [members, setMembers] = useState<MemberRow[]>([]);
+  const [memberLocations, setMemberLocations] = useState<MemberLiveLocation[]>(
+    []
+  );
+  const [focusTarget, setFocusTarget] = useState<{
+    lat: number;
+    lng: number;
+    ts: number;
+  } | null>(null);
   const [actionModal, setActionModal] = useState<ActionModalConfig | null>(
     null
   );
@@ -128,12 +137,13 @@ export default function LocoMapDashboard() {
         const headers: HeadersInit = accessToken
           ? { Authorization: `Bearer ${accessToken}` }
           : {};
-        const [res, fuelRes] = await Promise.all([
+        const [res, fuelRes, membersRes] = await Promise.all([
           fetch(
             `/api/analytics?date=${encodeURIComponent(dateStr)}&tzOffset=${tzOffset}`,
             { headers }
           ),
           fetch(`/api/fuel?tzOffset=${tzOffset}`, { headers }),
+          fetch(`/api/members`, { headers }),
         ]);
         if (res.ok) {
           const json: AnalyticsResponse = await res.json();
@@ -142,6 +152,14 @@ export default function LocoMapDashboard() {
         if (fuelRes.ok) {
           const fJson: FuelDashboardData = await fuelRes.json();
           setFuelData(fJson);
+        }
+        if (membersRes.ok) {
+          const mJson = (await membersRes.json()) as {
+            members: MemberRow[];
+            liveLocations: MemberLiveLocation[];
+          };
+          setMembers(mJson.members || []);
+          setMemberLocations(mJson.liveLocations || []);
         }
       } catch (err) {
         console.error("Failed to fetch analytics:", err);
@@ -749,6 +767,31 @@ export default function LocoMapDashboard() {
     if (selectedDate) fetchAnalytics(selectedDate);
   };
 
+  const handleAddMember = async (name: string) => {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    const res = await fetch("/api/members", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name }),
+    });
+    if (!res.ok) throw new Error("Failed to add member");
+    if (selectedDate) fetchAnalytics(selectedDate);
+  };
+
+  const handleDeleteMember = async (id: string) => {
+    const headers: HeadersInit = accessToken
+      ? { Authorization: `Bearer ${accessToken}` }
+      : {};
+    await fetch(`/api/members?id=${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers,
+    });
+    if (selectedDate) fetchAnalytics(selectedDate);
+  };
+
   const handleGoogleSignIn = async () => {
     const sb = getSupabaseBrowserClient();
     if (!sb) return;
@@ -849,8 +892,33 @@ export default function LocoMapDashboard() {
           fogHexes={data?.fogHexes ?? []}
           showFog={showFog}
           livePosition={livePosition}
+          memberLocations={memberLocations}
+          focusTarget={focusTarget}
           onSelectStay={handleNameStay}
         />
+
+        {/* Quick Friends & Family Locator Strip */}
+        {memberLocations.length > 0 && (
+          <div className="pointer-events-auto absolute left-3 top-14 z-20 flex max-w-[calc(100vw-24px)] items-center gap-1.5 overflow-x-auto rounded-full border border-white/[0.08] bg-zinc-950/80 p-1 shadow-xl backdrop-blur-2xl lg:left-[380px] lg:top-4">
+            {memberLocations.map((loc) => (
+              <button
+                key={loc.id}
+                type="button"
+                onClick={() =>
+                  setFocusTarget({ lat: loc.lat, lng: loc.lng, ts: Date.now() })
+                }
+                className="flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/10 transition"
+                title={`Locate ${loc.name}`}
+              >
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: loc.color }}
+                />
+                <span>{loc.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </main>
 
       {/* Floating Glass Inspector (Left on Desktop, Fullscreen Sheet on Mobile Analytics Tab) */}
@@ -948,6 +1016,9 @@ export default function LocoMapDashboard() {
         }
         onSaveFuelSettings={handleSaveFuelSettings}
         onRefreshFuelPrice={handleRefreshFuelPrice}
+        members={members}
+        onAddMember={handleAddMember}
+        onDeleteMember={handleDeleteMember}
       />
 
       <FuelLogModal

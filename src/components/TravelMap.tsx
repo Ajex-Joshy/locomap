@@ -11,12 +11,26 @@ import type {
   TransportMode,
 } from "@/lib/geo";
 
+export interface MemberLiveLocation {
+  id: string;
+  name: string;
+  color: string;
+  lat: number;
+  lng: number;
+  speedKmh: number;
+  battery: number | null;
+  timestamp: number;
+  placeName: string | null;
+}
+
 interface TravelMapProps {
   segments: TimelineSegment[];
   offlinePoints?: { lat: number; lng: number; timestamp: number }[];
   fogHexes: HexFeature[];
   showFog: boolean;
   livePosition: { lat: number; lng: number; accuracy?: number } | null;
+  memberLocations?: MemberLiveLocation[];
+  focusTarget?: { lat: number; lng: number; ts: number } | null;
   onSelectStay?: (stay: StaySegment) => void;
 }
 
@@ -34,11 +48,14 @@ export default function TravelMap({
   fogHexes,
   showFog,
   livePosition,
+  memberLocations = [],
+  focusTarget,
   onSelectStay,
 }: TravelMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const stayMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const memberMarkersRef = useRef<maplibregl.Marker[]>([]);
   const liveMarkerRef = useRef<maplibregl.Marker | null>(null);
   const isMapLoadedRef = useRef(false);
   const lastFittedKeyRef = useRef<string>("");
@@ -202,6 +219,7 @@ export default function TravelMap({
 
     return () => {
       resizeObserver.disconnect();
+      for (const m of memberMarkersRef.current) m.remove();
       map.remove();
       mapRef.current = null;
       isMapLoadedRef.current = false;
@@ -385,6 +403,53 @@ export default function TravelMap({
       liveMarkerRef.current.setLngLat([livePosition.lng, livePosition.lat]);
     }
   }, [livePosition, segments.length]);
+
+  // Live Friends & Family markers
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    for (const m of memberMarkersRef.current) m.remove();
+    memberMarkersRef.current = [];
+
+    const formatAgo = (ts: number) => {
+      const mins = Math.max(0, Math.round((Date.now() - ts) / 60_000));
+      if (mins < 1) return "now";
+      if (mins < 60) return `${mins}m`;
+      const hrs = Math.floor(mins / 60);
+      return `${hrs}h`;
+    };
+
+    for (const loc of memberLocations) {
+      const el = document.createElement("div");
+      el.className =
+        "flex items-center gap-1.5 rounded-full bg-zinc-950/90 border border-white/20 px-2.5 py-1 text-[11px] font-medium text-white shadow-xl backdrop-blur-md";
+      const sub =
+        loc.speedKmh > 2
+          ? `${loc.speedKmh} km/h`
+          : loc.placeName || formatAgo(loc.timestamp);
+      const batt = loc.battery != null ? ` · ${loc.battery}%` : "";
+      el.innerHTML = `<span class="h-2.5 w-2.5 rounded-full shrink-0" style="background:${loc.color}; box-shadow: 0 0 8px ${loc.color};"></span><span>${loc.name}</span><span class="text-[10px] text-zinc-400">${sub}${batt}</span>`;
+      el.onclick = () =>
+        map.flyTo({ center: [loc.lng, loc.lat], zoom: 15, duration: 700 });
+
+      const marker = new maplibregl.Marker({ element: el })
+        .setLngLat([loc.lng, loc.lat])
+        .addTo(map);
+      memberMarkersRef.current.push(marker);
+    }
+  }, [memberLocations]);
+
+  // Fly to focused friend/place
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !focusTarget) return;
+    map.flyTo({
+      center: [focusTarget.lng, focusTarget.lat],
+      zoom: 15,
+      duration: 750,
+    });
+  }, [focusTarget]);
 
   return (
     <div className="relative h-full w-full min-h-[400px]">

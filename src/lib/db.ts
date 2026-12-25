@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { Pool } from "pg";
 
@@ -15,6 +16,7 @@ export interface LocationPointRow {
   source: string;
   battery: number | null;
   h3_index: string | null;
+  member_id: string;
   created_at: number;
 }
 
@@ -29,6 +31,15 @@ export interface NewLocationPoint {
   source: string;
   battery: number | null;
   h3_index: string;
+  member_id?: string;
+}
+
+export interface MemberRow {
+  id: string;
+  name: string;
+  color: string;
+  token: string;
+  created_at: number;
 }
 
 export interface PlaceRow {
@@ -167,7 +178,28 @@ function getSqlite(): DatabaseSync {
       journey_id TEXT PRIMARY KEY,
       created_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS members (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      color TEXT NOT NULL,
+      token TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL
+    );
   `);
+
+  // Safe migration for existing SQLite databases
+  const cols = db
+    .prepare(`PRAGMA table_info(location_points)`)
+    .all() as { name: string }[];
+  if (!cols.some((c) => c.name === "member_id")) {
+    db.exec(
+      `ALTER TABLE location_points ADD COLUMN member_id TEXT NOT NULL DEFAULT 'me';`
+    );
+  }
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_location_points_member ON location_points(member_id, timestamp);`
+  );
 
   sqliteInstance = db;
   return db;
@@ -256,6 +288,20 @@ async function getPg(): Promise<Pool> {
         journey_id TEXT PRIMARY KEY,
         created_at BIGINT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS members (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        color TEXT NOT NULL,
+        token TEXT NOT NULL UNIQUE,
+        created_at BIGINT NOT NULL
+      );
+
+      ALTER TABLE location_points
+        ADD COLUMN IF NOT EXISTS member_id TEXT NOT NULL DEFAULT 'me';
+
+      CREATE INDEX IF NOT EXISTS idx_location_points_member
+        ON location_points(member_id, timestamp);
     `);
     pgInitialized = true;
   }
@@ -277,8 +323,8 @@ export async function insertLocationPoints(
       const sql = `
         INSERT INTO location_points (
           lat, lng, accuracy, altitude, speed, heading,
-          timestamp, source, battery, h3_index, created_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+          timestamp, source, battery, h3_index, member_id, created_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
       `;
       for (const pt of points) {
         await client.query(sql, [
@@ -292,6 +338,7 @@ export async function insertLocationPoints(
           pt.source,
           pt.battery,
           pt.h3_index,
+          pt.member_id || "me",
           now,
         ]);
       }
@@ -309,8 +356,8 @@ export async function insertLocationPoints(
   const stmt = db.prepare(`
     INSERT INTO location_points (
       lat, lng, accuracy, altitude, speed, heading,
-      timestamp, source, battery, h3_index, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      timestamp, source, battery, h3_index, member_id, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   db.exec("BEGIN");
   try {
@@ -326,6 +373,7 @@ export async function insertLocationPoints(
         pt.source,
         pt.battery,
         pt.h3_index,
+        pt.member_id || "me",
         now
       );
     }
@@ -340,13 +388,15 @@ export async function insertLocationPoints(
 export async function getLocationPoints(opts?: {
   dateRange?: [number, number];
   limit?: number;
+  memberId?: string;
 }): Promise<LocationPointRow[]> {
+  const memberId = opts?.memberId || "me";
   if (getPostgresUrl()) {
     const pool = await getPg();
     if (opts?.dateRange) {
       const res = await pool.query(
-        `SELECT * FROM location_points WHERE timestamp BETWEEN $1 AND $2 ORDER BY timestamp ASC`,
-        [opts.dateRange[0], opts.dateRange[1]]
+        `SELECT * FROM location_points WHERE member_id = $1 AND timestamp BETWEEN $2 AND $3 ORDER BY timestamp ASC`,
+        [memberId, opts.dateRange[0], opts.dateRange[1]]
       );
       return res.rows.map((r) => ({
         ...r,
@@ -355,7 +405,8 @@ export async function getLocationPoints(opts?: {
       }));
     }
     const res = await pool.query(
-      `SELECT * FROM location_points ORDER BY timestamp ASC`
+      `SELECT * FROM location_points WHERE member_id = $1 ORDER BY timestamp ASC`,
+      [memberId]
     );
     return res.rows.map((r) => ({
       ...r,
@@ -368,13 +419,15 @@ export async function getLocationPoints(opts?: {
   if (opts?.dateRange) {
     return db
       .prepare(
-        `SELECT * FROM location_points WHERE timestamp BETWEEN ? AND ? ORDER BY timestamp ASC`
+        `SELECT * FROM location_points WHERE member_id = ? AND timestamp BETWEEN ? AND ? ORDER BY timestamp ASC`
       )
-      .all(opts.dateRange[0], opts.dateRange[1]) as unknown as LocationPointRow[];
+      .all(memberId, opts.dateRange[0], opts.dateRange[1]) as unknown as LocationPointRow[];
   }
   return db
-    .prepare(`SELECT * FROM location_points ORDER BY timestamp ASC`)
-    .all() as unknown as LocationPointRow[];
+    .prepare(
+      `SELECT * FROM location_points WHERE member_id = ? ORDER BY timestamp ASC`
+    )
+    .all(memberId) as unknown as LocationPointRow[];
 }
 
 export async function deleteLocationPoints(
@@ -758,4 +811,151 @@ export async function setPassengerJourney(
       journeyId
     );
   }
+}
+
+export async function getMembers(): Promise<MemberRow[]> {
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    const res = await pool.query(
+      `SELECT * FROM members ORDER BY created_at ASC`
+    );
+    return res.rows.map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      color: String(r.color),
+      token: String(r.token),
+      created_at: Number(r.created_at),
+    }));
+  }
+  const db = getSqlite();
+  return db
+    .prepare(`SELECT * FROM members ORDER BY created_at ASC`)
+    .all() as unknown as MemberRow[];
+}
+
+export async function getMemberByToken(
+  token: string
+): Promise<MemberRow | null> {
+  if (!token) return null;
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    const res = await pool.query(
+      `SELECT * FROM members WHERE token = $1 LIMIT 1`,
+      [token]
+    );
+    const r = res.rows[0];
+    if (!r) return null;
+    return {
+      id: String(r.id),
+      name: String(r.name),
+      color: String(r.color),
+      token: String(r.token),
+      created_at: Number(r.created_at),
+    };
+  }
+  const db = getSqlite();
+  const row = db
+    .prepare(`SELECT * FROM members WHERE token = ? LIMIT 1`)
+    .get(token) as unknown as MemberRow | undefined;
+  return row ?? null;
+}
+
+export async function createMember(
+  name: string,
+  color: string
+): Promise<MemberRow> {
+  const id = `m_${crypto.randomBytes(6).toString("hex")}`;
+  const token = `lm_${crypto.randomBytes(12).toString("hex")}`;
+  const now = Date.now();
+  const cleanName = name.trim();
+
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    await pool.query(
+      `INSERT INTO members (id, name, color, token, created_at) VALUES ($1, $2, $3, $4, $5)`,
+      [id, cleanName, color, token, now]
+    );
+  } else {
+    const db = getSqlite();
+    db.prepare(
+      `INSERT INTO members (id, name, color, token, created_at) VALUES (?, ?, ?, ?, ?)`
+    ).run(id, cleanName, color, token, now);
+  }
+
+  return { id, name: cleanName, color, token, created_at: now };
+}
+
+export async function deleteMember(id: string): Promise<void> {
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    await pool.query(`DELETE FROM location_points WHERE member_id = $1`, [id]);
+    await pool.query(`DELETE FROM members WHERE id = $1`, [id]);
+    return;
+  }
+  const db = getSqlite();
+  db.prepare(`DELETE FROM location_points WHERE member_id = ?`).run(id);
+  db.prepare(`DELETE FROM members WHERE id = ?`).run(id);
+}
+
+export async function getLatestMemberLocations(): Promise<
+  (MemberRow & {
+    lat: number;
+    lng: number;
+    speed: number | null;
+    battery: number | null;
+    timestamp: number;
+  })[]
+> {
+  const members = await getMembers();
+  if (members.length === 0) return [];
+
+  const results: (MemberRow & {
+    lat: number;
+    lng: number;
+    speed: number | null;
+    battery: number | null;
+    timestamp: number;
+  })[] = [];
+
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    for (const m of members) {
+      const res = await pool.query(
+        `SELECT lat, lng, speed, battery, timestamp FROM location_points WHERE member_id = $1 ORDER BY timestamp DESC LIMIT 1`,
+        [m.id]
+      );
+      const r = res.rows[0];
+      if (r) {
+        results.push({
+          ...m,
+          lat: Number(r.lat),
+          lng: Number(r.lng),
+          speed: r.speed != null ? Number(r.speed) : null,
+          battery: r.battery != null ? Number(r.battery) : null,
+          timestamp: Number(r.timestamp),
+        });
+      }
+    }
+    return results;
+  }
+
+  const db = getSqlite();
+  const stmt = db.prepare(
+    `SELECT lat, lng, speed, battery, timestamp FROM location_points WHERE member_id = ? ORDER BY timestamp DESC LIMIT 1`
+  );
+  for (const m of members) {
+    const r = stmt.get(m.id) as
+      | {
+          lat: number;
+          lng: number;
+          speed: number | null;
+          battery: number | null;
+          timestamp: number;
+        }
+      | undefined;
+    if (r) {
+      results.push({ ...m, ...r });
+    }
+  }
+  return results;
 }
