@@ -65,6 +65,8 @@ interface AnalyticsResponse {
     };
   };
   topPlaces: { name: string; totalMinutes: number; visits: number }[];
+  monthDays?: { date: string; totalKm: number }[];
+  lastPingAt?: number | null;
   monthlyWeeks?: MonthlyWeek[];
   trips?: TripOdometer[];
   places?: SavedPlaceItem[];
@@ -82,6 +84,7 @@ export default function LocoMapDashboard() {
   const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [showFog, setShowFog] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [isFuelModalOpen, setIsFuelModalOpen] = useState(false);
   const [fuelData, setFuelData] = useState<FuelDashboardData | null>(null);
   const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(
@@ -924,6 +927,16 @@ export default function LocoMapDashboard() {
     );
   }
 
+  const handleManualRefresh = async () => {
+    if (!selectedDate || isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await fetchAnalytics(selectedDate);
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
   return (
     <div className="relative h-dvh w-screen overflow-hidden bg-[#07080a]">
       {/* Full-Bleed Map Canvas */}
@@ -1083,6 +1096,10 @@ export default function LocoMapDashboard() {
           allTime={data?.allTime ?? null}
           periods={data?.periods ?? null}
           topPlaces={data?.topPlaces ?? []}
+          monthDays={data?.monthDays ?? []}
+          lastPingAt={data?.lastPingAt ?? null}
+          isRefreshing={isRefreshing}
+          onRefresh={handleManualRefresh}
           monthlyWeeks={data?.monthlyWeeks ?? []}
           trips={data?.trips ?? []}
           fuelData={fuelData}

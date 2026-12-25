@@ -16,6 +16,7 @@ import {
   Pencil,
   Fuel,
   Trash2,
+  RefreshCw,
 } from "lucide-react";
 import type { FuelLogRow, FuelSettings } from "@/lib/db";
 import type {
@@ -103,6 +104,10 @@ interface AnalyticsSidebarProps {
   allTime: AllTimeStats | null;
   periods: { last7: PeriodSummary; last30: PeriodSummary } | null;
   topPlaces: TopPlace[];
+  monthDays?: { date: string; totalKm: number }[];
+  lastPingAt?: number | null;
+  isRefreshing?: boolean;
+  onRefresh?: () => void;
   monthlyWeeks?: MonthlyWeek[];
   trips: TripOdometer[];
   fuelData?: FuelDashboardData | null;
@@ -147,6 +152,17 @@ function shiftDate(dateStr: string, deltaDays: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+function formatSyncAgo(epochMs: number | null): string {
+  if (!epochMs) return "No pings yet";
+  const mins = Math.max(0, Math.round((Date.now() - epochMs) / 60_000));
+  if (mins < 1) return "Synced just now";
+  if (mins < 60) return `Synced ${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `Synced ${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `Synced ${days}d ago`;
+}
+
 const MODE_META: Record<
   Exclude<TransportMode, "stationary">,
   { label: string; bg: string; icon: React.ReactNode }
@@ -181,6 +197,10 @@ export default function AnalyticsSidebar({
   allTime,
   periods,
   topPlaces,
+  monthDays = [],
+  lastPingAt = null,
+  isRefreshing = false,
+  onRefresh,
   monthlyWeeks = [],
   trips,
   fuelData,
@@ -369,11 +389,27 @@ export default function AnalyticsSidebar({
                   </span>
                 )}
               </div>
-              <p className="mt-1 text-xs text-zinc-400 tabular-nums">
-                {formatDuration(daily?.movingMinutes ?? 0)} moving ·{" "}
-                {daily?.placesCount ?? 0}{" "}
-                {daily?.placesCount === 1 ? "stop" : "stops"}
-              </p>
+              <div className="mt-1 flex items-center justify-between gap-2">
+                <p className="text-xs text-zinc-400 tabular-nums">
+                  {formatDuration(daily?.movingMinutes ?? 0)} moving ·{" "}
+                  {daily?.placesCount ?? 0}{" "}
+                  {daily?.placesCount === 1 ? "stop" : "stops"}
+                </p>
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  disabled={isRefreshing}
+                  className="flex items-center gap-1 text-[10px] text-zinc-500 hover:text-zinc-200 transition"
+                  title="Refresh travel data"
+                >
+                  <span>{formatSyncAgo(lastPingAt)}</span>
+                  <RefreshCw
+                    className={`h-2.5 w-2.5 ${
+                      isRefreshing ? "animate-spin text-emerald-400" : ""
+                    }`}
+                  />
+                </button>
+              </div>
 
               {/* On Foot vs Drive Split */}
               <div className="mt-3.5 grid grid-cols-2 gap-2">
@@ -841,6 +877,74 @@ export default function AnalyticsSidebar({
                 )}
               </div>
             )}
+
+            {/* Monthly Calendar Heatmap */}
+            {selectedDate && (() => {
+              const year = Number(selectedDate.slice(0, 4));
+              const monthIdx = Number(selectedDate.slice(5, 7)) - 1;
+              const daysInMonth = new Date(Date.UTC(year, monthIdx + 1, 0)).getUTCDate();
+              // Monday=0 .. Sunday=6
+              const firstDow = (new Date(Date.UTC(year, monthIdx, 1)).getUTCDay() + 6) % 7;
+              const kmByDate = new Map(monthDays.map((d) => [d.date, d.totalKm]));
+              const maxDayKm = Math.max(1, ...monthDays.map((d) => d.totalKm));
+              const prefix = selectedDate.slice(0, 7);
+
+              return (
+                <div className="border-t border-white/[0.06] pt-4">
+                  <div className="mb-2.5 flex items-center justify-between text-[11px]">
+                    <span className="font-medium text-zinc-300">
+                      Calendar Heatmap
+                    </span>
+                    <span className="text-zinc-500">{prefix}</span>
+                  </div>
+                  <div className="grid grid-cols-7 gap-1 text-center text-[9px] text-zinc-500 mb-1">
+                    <span>M</span>
+                    <span>T</span>
+                    <span>W</span>
+                    <span>T</span>
+                    <span>F</span>
+                    <span>S</span>
+                    <span>S</span>
+                  </div>
+                  <div className="grid grid-cols-7 gap-1">
+                    {Array.from({ length: firstDow }).map((_, i) => (
+                      <div key={`empty-${i}`} className="h-7" />
+                    ))}
+                    {Array.from({ length: daysInMonth }).map((_, idx) => {
+                      const dayNum = idx + 1;
+                      const dStr = `${prefix}-${String(dayNum).padStart(2, "0")}`;
+                      const km = kmByDate.get(dStr) || 0;
+                      const ratio = km / maxDayKm;
+                      const bgClass =
+                        km <= 0
+                          ? "bg-white/[0.03] text-zinc-500"
+                          : ratio > 0.65
+                            ? "bg-emerald-400/80 text-zinc-950 font-semibold"
+                            : ratio > 0.25
+                              ? "bg-emerald-500/45 text-white"
+                              : "bg-emerald-500/20 text-emerald-200";
+                      const isSel = dStr === selectedDate;
+                      return (
+                        <button
+                          key={dStr}
+                          type="button"
+                          onClick={() => {
+                            onSelectDate(dStr);
+                            setTab("day");
+                          }}
+                          title={`${dStr}: ${km} km`}
+                          className={`flex h-7 items-center justify-center rounded-md text-[10px] tabular-nums transition hover:ring-1 hover:ring-white/40 ${bgClass} ${
+                            isSel ? "ring-1.5 ring-white" : ""
+                          }`}
+                        >
+                          {dayNum}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* 4-Week Monthly Breakdown */}
             {monthlyWeeks.length > 0 && (

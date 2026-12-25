@@ -213,8 +213,17 @@ export async function GET(req: NextRequest) {
       .sort((a, b) => b.totalMinutes - a.totalMinutes)
       .slice(0, 5);
 
-    // 4-Week breakdown for the selectedDate's month (Days 1-7, 8-14, 15-21, 22-end)
     const monthPrefix = requestedDate.slice(0, 7); // YYYY-MM
+    const monthDays = dailyStatsList
+      .filter((d) => d.date.startsWith(monthPrefix))
+      .map((d) => ({ date: d.date, totalKm: d.totalKm }));
+
+    const lastPingAt =
+      allPoints.length > 0
+        ? allPoints[allPoints.length - 1].timestamp
+        : null;
+
+    // 4-Week breakdown for the selectedDate's month (Days 1-7, 8-14, 15-21, 22-end)
     const monthlyWeeks = [
       { label: "Week 1", range: "1–7", totalKm: 0, walkingKm: 0, drivingKm: 0 },
       { label: "Week 2", range: "8–14", totalKm: 0, walkingKm: 0, drivingKm: 0 },
@@ -297,6 +306,8 @@ export async function GET(req: NextRequest) {
         last30: last30Summary,
       },
       topPlaces,
+      monthDays,
+      lastPingAt,
       monthlyWeeks,
       trips,
       fogHexes,
