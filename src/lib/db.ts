@@ -56,6 +56,27 @@ export interface TripOdometerRow {
   updated_at: number;
 }
 
+export interface FuelLogRow {
+  id: number;
+  fuel_type: "petrol" | "diesel";
+  liters: number;
+  amount: number;
+  price_per_liter: number;
+  is_full_tank: boolean;
+  note: string;
+  timestamp: number;
+  created_at: number;
+}
+
+export interface FuelSettings {
+  enabled: boolean;
+  fuelType: "petrol" | "diesel";
+  petrolPrice: number;
+  dieselPrice: number;
+  mileageKmPerL: number;
+  tankSizeL: number;
+}
+
 let sqliteInstance: DatabaseSync | null = null;
 let pgPool: Pool | null = null;
 let pgInitialized = false;
@@ -123,6 +144,24 @@ function getSqlite(): DatabaseSync {
       started_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS fuel_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      fuel_type TEXT NOT NULL DEFAULT 'petrol',
+      liters REAL NOT NULL,
+      amount REAL NOT NULL,
+      price_per_liter REAL NOT NULL,
+      is_full_tank INTEGER NOT NULL DEFAULT 0,
+      note TEXT NOT NULL DEFAULT '',
+      timestamp INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
   `);
 
   sqliteInstance = db;
@@ -188,6 +227,24 @@ async function getPg(): Promise<Pool> {
         label TEXT NOT NULL,
         started_at BIGINT NOT NULL,
         updated_at BIGINT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at BIGINT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS fuel_logs (
+        id SERIAL PRIMARY KEY,
+        fuel_type TEXT NOT NULL DEFAULT 'petrol',
+        liters DOUBLE PRECISION NOT NULL,
+        amount DOUBLE PRECISION NOT NULL,
+        price_per_liter DOUBLE PRECISION NOT NULL,
+        is_full_tank BOOLEAN NOT NULL DEFAULT FALSE,
+        note TEXT NOT NULL DEFAULT '',
+        timestamp BIGINT NOT NULL,
+        created_at BIGINT NOT NULL
       );
     `);
     pgInitialized = true;
@@ -492,4 +549,158 @@ export async function updateTripOdometer(
     ).run(opts.label.trim(), now, id);
   }
   return getTripOdometers();
+}
+
+const DEFAULT_FUEL_SETTINGS: FuelSettings = {
+  enabled: true,
+  fuelType: "petrol",
+  petrolPrice: 104.5,
+  dieselPrice: 92.0,
+  mileageKmPerL: 45,
+  tankSizeL: 5.5,
+};
+
+export async function getFuelSettings(): Promise<FuelSettings> {
+  let raw: string | null = null;
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    const res = await pool.query(
+      `SELECT value FROM app_settings WHERE key = 'fuel_settings' LIMIT 1`
+    );
+    raw = (res.rows[0]?.value as string) ?? null;
+  } else {
+    const db = getSqlite();
+    const row = db
+      .prepare(`SELECT value FROM app_settings WHERE key = 'fuel_settings' LIMIT 1`)
+      .get() as { value?: string } | undefined;
+    raw = row?.value ?? null;
+  }
+
+  if (!raw) return { ...DEFAULT_FUEL_SETTINGS };
+  try {
+    return { ...DEFAULT_FUEL_SETTINGS, ...JSON.parse(raw) };
+  } catch {
+    return { ...DEFAULT_FUEL_SETTINGS };
+  }
+}
+
+export async function saveFuelSettings(
+  next: Partial<FuelSettings>
+): Promise<FuelSettings> {
+  const current = await getFuelSettings();
+  const merged: FuelSettings = { ...current, ...next };
+  const now = Date.now();
+  const payload = JSON.stringify(merged);
+
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    await pool.query(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES ('fuel_settings', $1, $2)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+      [payload, now]
+    );
+  } else {
+    const db = getSqlite();
+    db.prepare(
+      `INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES ('fuel_settings', ?, ?)`
+    ).run(payload, now);
+  }
+  return merged;
+}
+
+export async function getFuelLogs(): Promise<FuelLogRow[]> {
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    const res = await pool.query(
+      `SELECT * FROM fuel_logs ORDER BY timestamp DESC`
+    );
+    return res.rows.map((r) => ({
+      id: Number(r.id),
+      fuel_type: r.fuel_type === "diesel" ? "diesel" : "petrol",
+      liters: Number(r.liters),
+      amount: Number(r.amount),
+      price_per_liter: Number(r.price_per_liter),
+      is_full_tank: Boolean(r.is_full_tank),
+      note: String(r.note || ""),
+      timestamp: Number(r.timestamp),
+      created_at: Number(r.created_at),
+    }));
+  }
+
+  const db = getSqlite();
+  const rows = db
+    .prepare(`SELECT * FROM fuel_logs ORDER BY timestamp DESC`)
+    .all() as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: Number(r.id),
+    fuel_type: r.fuel_type === "diesel" ? "diesel" : "petrol",
+    liters: Number(r.liters),
+    amount: Number(r.amount),
+    price_per_liter: Number(r.price_per_liter),
+    is_full_tank: Boolean(r.is_full_tank),
+    note: String(r.note || ""),
+    timestamp: Number(r.timestamp),
+    created_at: Number(r.created_at),
+  }));
+}
+
+export async function insertFuelLog(log: {
+  fuel_type: "petrol" | "diesel";
+  liters: number;
+  amount: number;
+  price_per_liter: number;
+  is_full_tank: boolean;
+  note: string;
+  timestamp: number;
+}): Promise<number> {
+  const now = Date.now();
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    const res = await pool.query(
+      `INSERT INTO fuel_logs (
+        fuel_type, liters, amount, price_per_liter, is_full_tank, note, timestamp, created_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [
+        log.fuel_type,
+        log.liters,
+        log.amount,
+        log.price_per_liter,
+        log.is_full_tank,
+        log.note,
+        log.timestamp,
+        now,
+      ]
+    );
+    return Number(res.rows[0]?.id ?? 0);
+  }
+
+  const db = getSqlite();
+  const res = db
+    .prepare(
+      `INSERT INTO fuel_logs (
+        fuel_type, liters, amount, price_per_liter, is_full_tank, note, timestamp, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      log.fuel_type,
+      log.liters,
+      log.amount,
+      log.price_per_liter,
+      log.is_full_tank ? 1 : 0,
+      log.note,
+      log.timestamp,
+      now
+    );
+  return Number(res.lastInsertRowid);
+}
+
+export async function deleteFuelLog(id: number): Promise<void> {
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    await pool.query(`DELETE FROM fuel_logs WHERE id = $1`, [id]);
+    return;
+  }
+  const db = getSqlite();
+  db.prepare(`DELETE FROM fuel_logs WHERE id = ?`).run(id);
 }

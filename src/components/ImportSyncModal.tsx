@@ -14,7 +14,9 @@ import {
   MapPin,
   Plus,
   Gauge,
+  Fuel,
 } from "lucide-react";
+import type { FuelSettings } from "@/lib/db";
 
 export interface SavedPlaceItem {
   id: number;
@@ -42,6 +44,9 @@ interface ImportSyncModalProps {
   places: SavedPlaceItem[];
   onSaveCurrentPlace: (name: string, category: string) => Promise<void>;
   onDeletePlace: (id: number) => Promise<void>;
+  fuelSettings: FuelSettings;
+  onSaveFuelSettings: (next: Partial<FuelSettings>) => Promise<void>;
+  onRefreshFuelPrice: () => Promise<void>;
 }
 
 export default function ImportSyncModal({
@@ -62,6 +67,9 @@ export default function ImportSyncModal({
   places,
   onSaveCurrentPlace,
   onDeletePlace,
+  fuelSettings,
+  onSaveFuelSettings,
+  onRefreshFuelPrice,
 }: ImportSyncModalProps) {
   const [status, setStatus] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -209,6 +217,134 @@ export default function ImportSyncModal({
                 />
               </button>
             </div>
+          </div>
+
+          {/* Fuel & Cost Tracker Settings */}
+          <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
+                  <Fuel
+                    className={`h-3.5 w-3.5 ${
+                      fuelSettings.enabled ? "text-amber-400" : "text-zinc-400"
+                    }`}
+                  />
+                  Fuel & Cost Tracker
+                </div>
+                <p className="mt-0.5 text-[11px] text-zinc-400">
+                  Track fuel cost, petrol/diesel price, and real mileage.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onSaveFuelSettings({ enabled: !fuelSettings.enabled })
+                }
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                  fuelSettings.enabled ? "bg-amber-500" : "bg-zinc-700"
+                }`}
+                role="switch"
+                aria-checked={fuelSettings.enabled}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                    fuelSettings.enabled ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+
+            {fuelSettings.enabled && (
+              <div className="mt-3 space-y-2.5 border-t border-white/[0.06] pt-3">
+                <div className="grid grid-cols-2 rounded-lg bg-white/[0.04] p-0.5 text-[11px] font-medium">
+                  {(["petrol", "diesel"] as const).map((ft) => (
+                    <button
+                      key={ft}
+                      type="button"
+                      onClick={() => onSaveFuelSettings({ fuelType: ft })}
+                      className={`rounded-md py-1 capitalize transition ${
+                        fuelSettings.fuelType === ft
+                          ? "bg-amber-500 text-zinc-950 font-semibold"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {ft}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="text-[10px] text-zinc-500">
+                      Price (₹/L)
+                    </label>
+                    <div className="mt-0.5 flex items-center gap-1">
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={
+                          fuelSettings.fuelType === "diesel"
+                            ? fuelSettings.dieselPrice
+                            : fuelSettings.petrolPrice
+                        }
+                        onChange={(e) => {
+                          const v = parseFloat(e.target.value);
+                          if (!Number.isFinite(v)) return;
+                          onSaveFuelSettings(
+                            fuelSettings.fuelType === "diesel"
+                              ? { dieselPrice: v }
+                              : { petrolPrice: v }
+                          );
+                        }}
+                        className="w-full rounded-lg border border-white/10 bg-zinc-950 px-2 py-1 text-xs text-white outline-none focus:border-amber-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={onRefreshFuelPrice}
+                        className="rounded-lg border border-white/10 bg-white/[0.05] p-1 text-zinc-400 hover:text-white"
+                        title="Fetch latest reference price"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-zinc-500">
+                      Mileage (km/L)
+                    </label>
+                    <input
+                      type="number"
+                      step="1"
+                      value={fuelSettings.mileageKmPerL}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        if (Number.isFinite(v) && v > 0) {
+                          onSaveFuelSettings({ mileageKmPerL: v });
+                        }
+                      }}
+                      className="mt-0.5 w-full rounded-lg border border-white/10 bg-zinc-950 px-2 py-1 text-xs text-white outline-none focus:border-amber-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-zinc-500">
+                      Tank (L)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      value={fuelSettings.tankSizeL}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        if (Number.isFinite(v) && v > 0) {
+                          onSaveFuelSettings({ tankSizeL: v });
+                        }
+                      }}
+                      className="mt-0.5 w-full rounded-lg border border-white/10 bg-zinc-950 px-2 py-1 text-xs text-white outline-none focus:border-amber-400"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Offline Buffer Status */}

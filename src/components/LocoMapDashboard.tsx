@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import TravelMap from "./TravelMap";
 import AnalyticsSidebar, {
+  type FuelDashboardData,
   type MonthlyWeek,
   type TripOdometer,
 } from "./AnalyticsSidebar";
@@ -10,6 +11,8 @@ import LiveTrackerBar from "./LiveTrackerBar";
 import ImportSyncModal, { type SavedPlaceItem } from "./ImportSyncModal";
 import ActionModal, { type ActionModalConfig } from "./ActionModal";
 import SpeedometerGauge from "./SpeedometerGauge";
+import FuelLogModal from "./FuelLogModal";
+import type { FuelSettings } from "@/lib/db";
 import {
   computeDailyAnalytics,
   type DailyAnalytics,
@@ -84,6 +87,8 @@ export default function LocoMapDashboard() {
   const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [showFog, setShowFog] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isFuelModalOpen, setIsFuelModalOpen] = useState(false);
+  const [fuelData, setFuelData] = useState<FuelDashboardData | null>(null);
   const [actionModal, setActionModal] = useState<ActionModalConfig | null>(
     null
   );
@@ -123,13 +128,21 @@ export default function LocoMapDashboard() {
         const headers: HeadersInit = accessToken
           ? { Authorization: `Bearer ${accessToken}` }
           : {};
-        const res = await fetch(
-          `/api/analytics?date=${encodeURIComponent(dateStr)}&tzOffset=${tzOffset}`,
-          { headers }
-        );
-        if (!res.ok) return;
-        const json: AnalyticsResponse = await res.json();
-        setData(json);
+        const [res, fuelRes] = await Promise.all([
+          fetch(
+            `/api/analytics?date=${encodeURIComponent(dateStr)}&tzOffset=${tzOffset}`,
+            { headers }
+          ),
+          fetch(`/api/fuel?tzOffset=${tzOffset}`, { headers }),
+        ]);
+        if (res.ok) {
+          const json: AnalyticsResponse = await res.json();
+          setData(json);
+        }
+        if (fuelRes.ok) {
+          const fJson: FuelDashboardData = await fuelRes.json();
+          setFuelData(fJson);
+        }
       } catch (err) {
         console.error("Failed to fetch analytics:", err);
       }
@@ -661,6 +674,61 @@ export default function LocoMapDashboard() {
     if (selectedDate) fetchAnalytics(selectedDate);
   };
 
+  const handleSaveFuelSettings = async (next: Partial<FuelSettings>) => {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    const res = await fetch("/api/fuel", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ action: "save_settings", ...next }),
+    });
+    if (res.ok && selectedDate) fetchAnalytics(selectedDate);
+  };
+
+  const handleRefreshFuelPrice = async () => {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    const res = await fetch("/api/fuel", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ action: "refresh_live_price" }),
+    });
+    if (res.ok && selectedDate) fetchAnalytics(selectedDate);
+  };
+
+  const handleAddFuelLog = async (payload: {
+    fuelType: "petrol" | "diesel";
+    amount: number;
+    liters: number;
+    pricePerLiter: number;
+    isFullTank: boolean;
+    resetTripB: boolean;
+    note: string;
+  }) => {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    await fetch("/api/fuel", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ action: "add_log", ...payload }),
+    });
+    if (selectedDate) fetchAnalytics(selectedDate);
+  };
+
+  const handleDeleteFuelLog = async (id: number) => {
+    const headers: HeadersInit = accessToken
+      ? { Authorization: `Bearer ${accessToken}` }
+      : {};
+    await fetch(`/api/fuel?id=${id}`, { method: "DELETE", headers });
+    if (selectedDate) fetchAnalytics(selectedDate);
+  };
+
   const handleGoogleSignIn = async () => {
     const sb = getSupabaseBrowserClient();
     if (!sb) return;
@@ -783,6 +851,9 @@ export default function LocoMapDashboard() {
           topPlaces={data?.topPlaces ?? []}
           monthlyWeeks={data?.monthlyWeeks ?? []}
           trips={data?.trips ?? []}
+          fuelData={fuelData}
+          onOpenFuelLog={() => setIsFuelModalOpen(true)}
+          onDeleteFuelLog={handleDeleteFuelLog}
           onResetTrip={handleResetTrip}
           onRenameTrip={handleRenameTrip}
           onNameStay={handleNameStay}
@@ -844,6 +915,30 @@ export default function LocoMapDashboard() {
         places={data?.places ?? []}
         onSaveCurrentPlace={handleSaveCurrentPlace}
         onDeletePlace={handleDeletePlace}
+        fuelSettings={
+          fuelData?.settings ?? {
+            enabled: true,
+            fuelType: "petrol",
+            petrolPrice: 104.5,
+            dieselPrice: 92.0,
+            mileageKmPerL: 45,
+            tankSizeL: 5.5,
+          }
+        }
+        onSaveFuelSettings={handleSaveFuelSettings}
+        onRefreshFuelPrice={handleRefreshFuelPrice}
+      />
+
+      <FuelLogModal
+        isOpen={isFuelModalOpen}
+        onClose={() => setIsFuelModalOpen(false)}
+        fuelType={fuelData?.settings.fuelType ?? "petrol"}
+        pricePerLiter={
+          fuelData?.settings.fuelType === "diesel"
+            ? fuelData.settings.dieselPrice
+            : (fuelData?.settings.petrolPrice ?? 104.5)
+        }
+        onSubmit={handleAddFuelLog}
       />
 
       <ActionModal

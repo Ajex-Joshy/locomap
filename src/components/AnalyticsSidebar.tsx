@@ -14,7 +14,10 @@ import {
   Leaf,
   RotateCcw,
   Pencil,
+  Fuel,
+  Trash2,
 } from "lucide-react";
+import type { FuelLogRow, FuelSettings } from "@/lib/db";
 import type {
   DailyAnalytics,
   StaySegment,
@@ -79,6 +82,18 @@ export interface MonthlyWeek {
   drivingKm: number;
 }
 
+export interface FuelDashboardData {
+  settings: FuelSettings;
+  logs: FuelLogRow[];
+  summary: {
+    monthSpend: number;
+    monthLiters: number;
+    kmSinceLastFill: number;
+    actualMileageKmPerL: number | null;
+    estimatedRangeLeftKm: number | null;
+  };
+}
+
 interface AnalyticsSidebarProps {
   selectedDate: string;
   onSelectDate: (date: string) => void;
@@ -89,6 +104,9 @@ interface AnalyticsSidebarProps {
   topPlaces: TopPlace[];
   monthlyWeeks?: MonthlyWeek[];
   trips: TripOdometer[];
+  fuelData?: FuelDashboardData | null;
+  onOpenFuelLog?: () => void;
+  onDeleteFuelLog?: (id: number) => void;
   onResetTrip: (id: "A" | "B") => void;
   onRenameTrip: (id: "A" | "B", currentLabel: string) => void;
   onNameStay: (stay: StaySegment) => void;
@@ -161,6 +179,9 @@ export default function AnalyticsSidebar({
   topPlaces,
   monthlyWeeks = [],
   trips,
+  fuelData,
+  onOpenFuelLog,
+  onDeleteFuelLog,
   onResetTrip,
   onRenameTrip,
   onNameStay,
@@ -176,6 +197,19 @@ export default function AnalyticsSidebar({
   const activeModes = (
     Object.keys(MODE_META) as Exclude<TransportMode, "stationary">[]
   ).filter((m) => (daily?.kmByMode[m] || 0) > 0);
+
+  const fuelEnabled = Boolean(fuelData?.settings.enabled);
+  const activeFuelPrice = fuelData
+    ? fuelData.settings.fuelType === "diesel"
+      ? fuelData.settings.dieselPrice
+      : fuelData.settings.petrolPrice
+    : 104.5;
+  const effectiveMileage =
+    fuelData?.summary.actualMileageKmPerL ||
+    fuelData?.settings.mileageKmPerL ||
+    45;
+  const calcFuelCost = (km: number) =>
+    Math.round((km / effectiveMileage) * activeFuelPrice);
 
   const handleExportCsv = () => {
     if (!daily) return;
@@ -366,6 +400,9 @@ export default function AnalyticsSidebar({
                   </div>
                   <div className="mt-0.5 text-[10px] text-zinc-400 tabular-nums">
                     {formatDuration(daily?.drivingMinutes ?? 0)} driving
+                    {fuelEnabled && (daily?.drivingKm ?? 0) > 0
+                      ? ` · ₹${calcFuelCost(daily?.drivingKm ?? 0)}`
+                      : ""}
                   </div>
                 </div>
               </div>
@@ -581,7 +618,10 @@ export default function AnalyticsSidebar({
                           {trip.walkingKm ?? 0}km foot
                         </span>
                         <span className="text-amber-400">
-                          {trip.drivingKm ?? 0}km drive
+                          {trip.drivingKm ?? 0}km
+                          {fuelEnabled && (trip.drivingKm ?? 0) > 0
+                            ? ` · ₹${calcFuelCost(trip.drivingKm ?? 0)}`
+                            : " drive"}
                         </span>
                       </div>
                     </div>
@@ -668,6 +708,98 @@ export default function AnalyticsSidebar({
                     </div>
                   </div>
                 </div>
+              </div>
+            )}
+
+            {/* Fuel & Refuel Log */}
+            {fuelEnabled && fuelData && (
+              <div className="border-t border-white/[0.06] pt-4">
+                <div className="mb-3 flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-300">
+                    <Fuel className="h-3.5 w-3.5 text-amber-400" />
+                    <span>
+                      {fuelData.settings.fuelType === "diesel"
+                        ? "Diesel"
+                        : "Petrol"}{" "}
+                      Log
+                    </span>
+                    <span className="font-mono text-[10px] text-zinc-500">
+                      ₹{activeFuelPrice}/L
+                    </span>
+                  </div>
+                  <button
+                    onClick={onOpenFuelLog}
+                    className="flex items-center gap-1 rounded-full bg-amber-500 px-2.5 py-1 text-[10px] font-semibold text-zinc-950 hover:bg-amber-400 transition"
+                  >
+                    <Plus className="h-3 w-3" /> Log Fuel
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 divide-x divide-white/[0.07] rounded-xl border border-white/[0.07] bg-white/[0.02] py-2 text-center">
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                      Month
+                    </div>
+                    <div className="mt-0.5 text-xs font-semibold text-amber-300 tabular-nums">
+                      ₹{Math.round(fuelData.summary.monthSpend)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                      Since Fill
+                    </div>
+                    <div className="mt-0.5 text-xs font-semibold text-zinc-200 tabular-nums">
+                      {fuelData.summary.kmSinceLastFill} km
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                      {fuelData.summary.actualMileageKmPerL
+                        ? "Real Avg"
+                        : "Range"}
+                    </div>
+                    <div className="mt-0.5 text-xs font-semibold text-emerald-300 tabular-nums">
+                      {fuelData.summary.actualMileageKmPerL
+                        ? `${fuelData.summary.actualMileageKmPerL} km/L`
+                        : fuelData.summary.estimatedRangeLeftKm != null
+                          ? `~${fuelData.summary.estimatedRangeLeftKm} km`
+                          : `${fuelData.settings.mileageKmPerL} km/L`}
+                    </div>
+                  </div>
+                </div>
+
+                {fuelData.logs.length > 0 && (
+                  <div className="mt-2.5 space-y-1.5">
+                    {fuelData.logs.slice(0, 5).map((log) => (
+                      <div
+                        key={log.id}
+                        className="flex items-center justify-between rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-[11px]"
+                      >
+                        <div>
+                          <span className="font-medium text-zinc-200 tabular-nums">
+                            ₹{log.amount} · {log.liters}L
+                          </span>
+                          <span className="ml-2 text-[10px] text-zinc-500">
+                            {new Date(log.timestamp).toLocaleDateString(
+                              undefined,
+                              { month: "short", day: "numeric" }
+                            )}
+                            {log.note ? ` · ${log.note}` : ""}
+                          </span>
+                        </div>
+                        {onDeleteFuelLog && (
+                          <button
+                            onClick={() => onDeleteFuelLog(log.id)}
+                            className="rounded p-1 text-zinc-500 hover:text-rose-400 transition"
+                            title="Delete fuel log"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
