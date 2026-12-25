@@ -9,8 +9,10 @@ import {
   computeDailyAnalytics,
   computeH3Index,
   getHexBoundaries,
+  type JourneySegment,
 } from "@/lib/geo";
 import { reverseGeocodeStop } from "@/lib/geocode";
+import { snapSparseJourneysToRoads } from "@/lib/routing";
 import { isRequestAuthorized } from "@/lib/auth";
 
 function formatLocalDate(timestampMs: number, tzOffsetMin: number): string {
@@ -57,13 +59,35 @@ export async function GET(req: NextRequest) {
     );
 
     // Reverse-geocode any stays in the selected day that don't have a custom place name
-    await Promise.all(
-      daily.segments.map(async (seg) => {
+    // and snap sparse >200m journey gaps to real OpenStreetMap roads
+    const journeySegs = daily.segments.filter(
+      (s): s is JourneySegment => s.type === "journey"
+    );
+    await Promise.all([
+      ...daily.segments.map(async (seg) => {
         if (seg.type === "stay" && !seg.placeName) {
           seg.placeName = await reverseGeocodeStop(seg.lat, seg.lng);
         }
-      })
-    );
+      }),
+      snapSparseJourneysToRoads(journeySegs),
+    ]);
+
+    // Recompute day km totals if road-snapping updated any journey distances
+    if (journeySegs.length > 0) {
+      let totalKm = 0;
+      let walkingKm = 0;
+      let drivingKm = 0;
+      for (const j of journeySegs) {
+        totalKm += j.distanceKm;
+        if (j.mode === "walking") walkingKm += j.distanceKm;
+        else if (j.mode !== "stationary") drivingKm += j.distanceKm;
+      }
+      daily.totalKm = Number(totalKm.toFixed(2));
+      daily.walkingKm = Number(walkingKm.toFixed(2));
+      daily.drivingKm = Number(drivingKm.toFixed(2));
+      daily.estimatedSteps = Math.round(daily.walkingKm * 1312);
+      daily.activeKm = daily.walkingKm;
+    }
 
     const availableDates = Array.from(byDate.keys()).sort();
     const recentDates = availableDates.slice(-14);

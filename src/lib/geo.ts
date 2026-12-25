@@ -275,6 +275,12 @@ export function segmentDayTimeline(
       return;
     }
 
+    let mode = inferTransportMode(avgSpeedKmh, maxSpeedKmh);
+    // Sparse 2-3 point road jumps (>=300m) shouldn't be misclassified as Foot from gap-averaged speed
+    if (chunk.length <= 3 && distanceKm >= 0.3 && maxSpeedKmh === 0) {
+      mode = "driving";
+    }
+
     segments.push({
       type: "journey",
       id: `journey-${startTime}`,
@@ -284,7 +290,7 @@ export function segmentDayTimeline(
       distanceKm: Number(distanceKm.toFixed(2)),
       avgSpeedKmh: Number(avgSpeedKmh.toFixed(1)),
       maxSpeedKmh: Number(maxSpeedKmh.toFixed(1)),
-      mode: inferTransportMode(avgSpeedKmh, maxSpeedKmh),
+      mode,
       points: ptsWithSpeed,
     });
   };
