@@ -98,6 +98,13 @@ export async function GET(req: NextRequest) {
       daily.totalKm = Number(totalKm.toFixed(2));
       daily.walkingKm = Number(walkingKm.toFixed(2));
       daily.drivingKm = Number(drivingKm.toFixed(2));
+      daily.kmByMode = {
+        stationary: 0,
+        walking: daily.walkingKm,
+        cycling: 0,
+        driving: daily.drivingKm,
+        transit: 0,
+      };
       daily.fuelDrivingKm = Number(fuelDrivingKm.toFixed(2));
       daily.estimatedSteps = Math.round(daily.walkingKm * 1312);
       daily.activeKm = daily.walkingKm;
