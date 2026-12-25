@@ -123,8 +123,9 @@ interface AnalyticsSidebarProps {
 
 function formatTime(epochMs: number): string {
   return new Date(epochMs).toLocaleTimeString([], {
-    hour: "2-digit",
+    hour: "numeric",
     minute: "2-digit",
+    hour12: true,
   });
 }
 

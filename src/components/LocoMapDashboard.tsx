@@ -1019,8 +1019,9 @@ export default function LocoMapDashboard() {
                         ? `Arrived at ${selectedMemberLoc.placeName || "spot"} at ${new Date(
                             selectedMemberLoc.arrivedAt
                           ).toLocaleTimeString([], {
-                            hour: "2-digit",
+                            hour: "numeric",
                             minute: "2-digit",
+                            hour12: true,
                           })}`
                         : selectedMemberLoc.placeName}
                   </div>
@@ -1062,8 +1063,9 @@ export default function LocoMapDashboard() {
                             </span>
                             <span className="shrink-0 font-mono text-zinc-500">
                               {new Date(s.startTime).toLocaleTimeString([], {
-                                hour: "2-digit",
+                                hour: "numeric",
                                 minute: "2-digit",
+                                hour12: true,
                               })}{" "}
                               ({s.durationMinutes}m)
                             </span>
