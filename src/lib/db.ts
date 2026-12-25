@@ -162,6 +162,11 @@ function getSqlite(): DatabaseSync {
       timestamp INTEGER NOT NULL,
       created_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS passenger_journeys (
+      journey_id TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL
+    );
   `);
 
   sqliteInstance = db;
@@ -244,6 +249,11 @@ async function getPg(): Promise<Pool> {
         is_full_tank BOOLEAN NOT NULL DEFAULT FALSE,
         note TEXT NOT NULL DEFAULT '',
         timestamp BIGINT NOT NULL,
+        created_at BIGINT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS passenger_journeys (
+        journey_id TEXT PRIMARY KEY,
         created_at BIGINT NOT NULL
       );
     `);
@@ -703,4 +713,49 @@ export async function deleteFuelLog(id: number): Promise<void> {
   }
   const db = getSqlite();
   db.prepare(`DELETE FROM fuel_logs WHERE id = ?`).run(id);
+}
+
+export async function getPassengerJourneyIds(): Promise<string[]> {
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    const res = await pool.query(`SELECT journey_id FROM passenger_journeys`);
+    return res.rows.map((r) => String(r.journey_id));
+  }
+  const db = getSqlite();
+  const rows = db
+    .prepare(`SELECT journey_id FROM passenger_journeys`)
+    .all() as { journey_id: string }[];
+  return rows.map((r) => r.journey_id);
+}
+
+export async function setPassengerJourney(
+  journeyId: string,
+  isPassenger: boolean
+): Promise<void> {
+  const now = Date.now();
+  if (getPostgresUrl()) {
+    const pool = await getPg();
+    if (isPassenger) {
+      await pool.query(
+        `INSERT INTO passenger_journeys (journey_id, created_at) VALUES ($1, $2) ON CONFLICT (journey_id) DO NOTHING`,
+        [journeyId, now]
+      );
+    } else {
+      await pool.query(
+        `DELETE FROM passenger_journeys WHERE journey_id = $1`,
+        [journeyId]
+      );
+    }
+    return;
+  }
+  const db = getSqlite();
+  if (isPassenger) {
+    db.prepare(
+      `INSERT OR IGNORE INTO passenger_journeys (journey_id, created_at) VALUES (?, ?)`
+    ).run(journeyId, now);
+  } else {
+    db.prepare(`DELETE FROM passenger_journeys WHERE journey_id = ?`).run(
+      journeyId
+    );
+  }
 }

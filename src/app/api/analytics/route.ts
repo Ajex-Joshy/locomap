@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   getLocationPoints,
+  getPassengerJourneyIds,
   getPlaces,
   getTripOdometers,
   LocationPointRow,
@@ -31,11 +32,14 @@ export async function GET(req: NextRequest) {
     const requestedDate =
       searchParams.get("date") || formatLocalDate(Date.now(), tzOffsetMin);
 
-    const [allPoints, savedPlaces, odometers] = await Promise.all([
-      getLocationPoints(),
-      getPlaces(),
-      getTripOdometers(),
-    ]);
+    const [allPoints, savedPlaces, odometers, passengerIdList] =
+      await Promise.all([
+        getLocationPoints(),
+        getPlaces(),
+        getTripOdometers(),
+        getPassengerJourneyIds(),
+      ]);
+    const passengerIds = new Set(passengerIdList);
 
     const byDate = new Map<string, LocationPointRow[]>();
     const hexCounts = new Map<string, number>();
@@ -73,6 +77,15 @@ export async function GET(req: NextRequest) {
     ]);
 
     // Recompute day km totals if road-snapping updated any journey distances
+    // and mark passenger rides to exclude them from fuel calculations
+    let fuelDrivingKm = 0;
+    for (const j of journeySegs) {
+      if (passengerIds.has(j.id)) {
+        j.isPassenger = true;
+      } else if (j.mode !== "walking" && j.mode !== "stationary") {
+        fuelDrivingKm += j.distanceKm;
+      }
+    }
     if (journeySegs.length > 0) {
       let totalKm = 0;
       let walkingKm = 0;
@@ -85,8 +98,11 @@ export async function GET(req: NextRequest) {
       daily.totalKm = Number(totalKm.toFixed(2));
       daily.walkingKm = Number(walkingKm.toFixed(2));
       daily.drivingKm = Number(drivingKm.toFixed(2));
+      daily.fuelDrivingKm = Number(fuelDrivingKm.toFixed(2));
       daily.estimatedSteps = Math.round(daily.walkingKm * 1312);
       daily.activeKm = daily.walkingKm;
+    } else {
+      daily.fuelDrivingKm = 0;
     }
 
     const availableDates = Array.from(byDate.keys()).sort();
@@ -232,6 +248,17 @@ export async function GET(req: NextRequest) {
     const trips = odometers.map((odo) => {
       const pts = allPoints.filter((p) => p.timestamp >= odo.started_at);
       const stats = computeDailyAnalytics(`trip-${odo.id}`, pts, savedPlaces, 0);
+      let tripFuelDrivingKm = 0;
+      for (const seg of stats.segments) {
+        if (
+          seg.type === "journey" &&
+          seg.mode !== "walking" &&
+          seg.mode !== "stationary" &&
+          !passengerIds.has(seg.id)
+        ) {
+          tripFuelDrivingKm += seg.distanceKm;
+        }
+      }
       return {
         id: odo.id,
         label: odo.label,
@@ -242,6 +269,7 @@ export async function GET(req: NextRequest) {
         walkingMinutes: stats.walkingMinutes,
         estimatedSteps: stats.estimatedSteps,
         drivingKm: stats.drivingKm,
+        fuelDrivingKm: Number(tripFuelDrivingKm.toFixed(2)),
         drivingMinutes: stats.drivingMinutes,
         movingMinutes: stats.movingMinutes,
         stopsCount: stats.placesCount,

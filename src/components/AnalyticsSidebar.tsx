@@ -68,6 +68,7 @@ export interface TripOdometer {
   walkingMinutes?: number;
   estimatedSteps?: number;
   drivingKm?: number;
+  fuelDrivingKm?: number;
   drivingMinutes?: number;
   movingMinutes: number;
   stopsCount: number;
@@ -107,6 +108,7 @@ interface AnalyticsSidebarProps {
   fuelData?: FuelDashboardData | null;
   onOpenFuelLog?: () => void;
   onDeleteFuelLog?: (id: number) => void;
+  onTogglePassenger?: (journeyId: string, isPassenger: boolean) => void;
   onResetTrip: (id: "A" | "B") => void;
   onRenameTrip: (id: "A" | "B", currentLabel: string) => void;
   onNameStay: (stay: StaySegment) => void;
@@ -182,6 +184,7 @@ export default function AnalyticsSidebar({
   fuelData,
   onOpenFuelLog,
   onDeleteFuelLog,
+  onTogglePassenger,
   onResetTrip,
   onRenameTrip,
   onNameStay,
@@ -400,8 +403,9 @@ export default function AnalyticsSidebar({
                   </div>
                   <div className="mt-0.5 text-[10px] text-zinc-400 tabular-nums">
                     {formatDuration(daily?.drivingMinutes ?? 0)} driving
-                    {fuelEnabled && (daily?.drivingKm ?? 0) > 0
-                      ? ` · ₹${calcFuelCost(daily?.drivingKm ?? 0)}`
+                    {fuelEnabled &&
+                    (daily?.fuelDrivingKm ?? daily?.drivingKm ?? 0) > 0
+                      ? ` · ₹${calcFuelCost(daily?.fuelDrivingKm ?? daily?.drivingKm ?? 0)}`
                       : ""}
                   </div>
                 </div>
@@ -536,7 +540,7 @@ export default function AnalyticsSidebar({
                     ) : (
                       <div
                         key={seg.id}
-                        className="relative flex items-center gap-2 py-0.5"
+                        className="relative flex items-center justify-between gap-2 py-0.5"
                       >
                         <span className="absolute -left-[19.5px] h-1.5 w-1.5 rounded-full bg-zinc-600 ring-4 ring-zinc-950" />
                         <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 tabular-nums">
@@ -544,7 +548,7 @@ export default function AnalyticsSidebar({
                             ? MODE_META[seg.mode].icon
                             : null}
                           <span className="capitalize text-zinc-300">
-                            {seg.mode}
+                            {seg.isPassenger ? "Passenger" : seg.mode}
                           </span>
                           <span>·</span>
                           <span className="font-medium text-zinc-200">
@@ -554,6 +558,22 @@ export default function AnalyticsSidebar({
                             ({seg.durationMinutes}m)
                           </span>
                         </div>
+                        {seg.mode !== "walking" && onTogglePassenger && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onTogglePassenger(seg.id, !seg.isPassenger)
+                            }
+                            className={`shrink-0 rounded-full border px-2 py-0.5 text-[9px] font-medium transition ${
+                              seg.isPassenger
+                                ? "border-sky-400/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25"
+                                : "border-white/10 bg-white/[0.04] text-zinc-400 hover:border-amber-400/40 hover:text-amber-300"
+                            }`}
+                            title="Toggle between My Vehicle and Passenger (friend's car/cab)"
+                          >
+                            {seg.isPassenger ? "Passenger" : "My Vehicle"}
+                          </button>
+                        )}
                       </div>
                     )
                   )}
@@ -619,8 +639,9 @@ export default function AnalyticsSidebar({
                         </span>
                         <span className="text-amber-400">
                           {trip.drivingKm ?? 0}km
-                          {fuelEnabled && (trip.drivingKm ?? 0) > 0
-                            ? ` · ₹${calcFuelCost(trip.drivingKm ?? 0)}`
+                          {fuelEnabled &&
+                          (trip.fuelDrivingKm ?? trip.drivingKm ?? 0) > 0
+                            ? ` · ₹${calcFuelCost(trip.fuelDrivingKm ?? trip.drivingKm ?? 0)}`
                             : " drive"}
                         </span>
                       </div>

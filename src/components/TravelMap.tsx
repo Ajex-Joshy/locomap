@@ -261,7 +261,9 @@ export default function TravelMap({
             properties: {
               id: j.id,
               mode: j.mode,
-              color: MODE_COLORS[j.mode] || "#38bdf8",
+              color: j.isPassenger
+                ? "#38bdf8"
+                : MODE_COLORS[j.mode] || "#f59e0b",
               distanceKm: j.distanceKm,
             },
             geometry: {
@@ -394,6 +396,9 @@ export default function TravelMap({
         </span>
         <span className="flex items-center gap-1.5">
           <span className="h-0.5 w-3 rounded-full bg-amber-400" /> Drive
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="h-0.5 w-3 rounded-full bg-sky-400" /> Passenger
         </span>
         <span className="flex items-center gap-1.5">
           <span className="w-3 border-b-2 border-dashed border-rose-400" /> Offline

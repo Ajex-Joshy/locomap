@@ -4,9 +4,11 @@ import {
   getFuelLogs,
   getFuelSettings,
   getLocationPoints,
+  getPassengerJourneyIds,
   getPlaces,
   insertFuelLog,
   saveFuelSettings,
+  setPassengerJourney,
   updateTripOdometer,
 } from "@/lib/db";
 import { computeDailyAnalytics } from "@/lib/geo";
@@ -21,12 +23,32 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const tzOffsetMin = Number(searchParams.get("tzOffset") || "0");
 
-    const [settings, logs, allPoints, places] = await Promise.all([
-      getFuelSettings(),
-      getFuelLogs(),
-      getLocationPoints(),
-      getPlaces(),
-    ]);
+    const [settings, logs, allPoints, places, passengerIdList] =
+      await Promise.all([
+        getFuelSettings(),
+        getFuelLogs(),
+        getLocationPoints(),
+        getPlaces(),
+        getPassengerJourneyIds(),
+      ]);
+    const passengerIds = new Set(passengerIdList);
+
+    const sumFuelDrivingKm = (
+      stats: ReturnType<typeof computeDailyAnalytics>
+    ) => {
+      let km = 0;
+      for (const seg of stats.segments) {
+        if (
+          seg.type === "journey" &&
+          seg.mode !== "walking" &&
+          seg.mode !== "stationary" &&
+          !passengerIds.has(seg.id)
+        ) {
+          km += seg.distanceKm;
+        }
+      }
+      return km;
+    };
 
     const nowLocal = new Date(Date.now() - tzOffsetMin * 60_000);
     const monthPrefix = nowLocal.toISOString().slice(0, 7);
@@ -43,16 +65,16 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // Distance ridden since the latest refuel
+    // Distance ridden since the latest refuel (excluding passenger rides)
     let kmSinceLastFill = 0;
     if (logs.length > 0) {
       const latestTs = logs[0].timestamp;
       const pts = allPoints.filter((p) => p.timestamp >= latestTs);
       const stats = computeDailyAnalytics("since-fill", pts, places, tzOffsetMin);
-      kmSinceLastFill = stats.drivingKm;
+      kmSinceLastFill = sumFuelDrivingKm(stats);
     }
 
-    // Actual mileage between latest 2 full-tank refuels
+    // Actual mileage between latest 2 full-tank refuels (excluding passenger rides)
     let actualMileageKmPerL: number | null = null;
     const fullLogs = logs.filter((l) => l.is_full_tank);
     if (fullLogs.length >= 2) {
@@ -62,8 +84,9 @@ export async function GET(req: NextRequest) {
         (p) => p.timestamp >= older.timestamp && p.timestamp <= newer.timestamp
       );
       const stats = computeDailyAnalytics("full-tank-span", pts, places, tzOffsetMin);
-      if (stats.drivingKm > 1 && newer.liters > 0) {
-        actualMileageKmPerL = Number((stats.drivingKm / newer.liters).toFixed(1));
+      const spanFuelKm = sumFuelDrivingKm(stats);
+      if (spanFuelKm > 1 && newer.liters > 0) {
+        actualMileageKmPerL = Number((spanFuelKm / newer.liters).toFixed(1));
       }
     }
 
@@ -161,6 +184,11 @@ export async function POST(req: NextRequest) {
       }
 
       return NextResponse.json({ ok: true, id });
+    }
+
+    if (body.action === "toggle_passenger" && typeof body.journeyId === "string") {
+      await setPassengerJourney(body.journeyId, Boolean(body.isPassenger));
+      return NextResponse.json({ ok: true });
     }
 
     if (body.action === "refresh_live_price") {

@@ -729,6 +729,26 @@ export default function LocoMapDashboard() {
     if (selectedDate) fetchAnalytics(selectedDate);
   };
 
+  const handleTogglePassenger = async (
+    journeyId: string,
+    isPassenger: boolean
+  ) => {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    await fetch("/api/fuel", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        action: "toggle_passenger",
+        journeyId,
+        isPassenger,
+      }),
+    });
+    if (selectedDate) fetchAnalytics(selectedDate);
+  };
+
   const handleGoogleSignIn = async () => {
     const sb = getSupabaseBrowserClient();
     if (!sb) return;
@@ -854,6 +874,7 @@ export default function LocoMapDashboard() {
           fuelData={fuelData}
           onOpenFuelLog={() => setIsFuelModalOpen(true)}
           onDeleteFuelLog={handleDeleteFuelLog}
+          onTogglePassenger={handleTogglePassenger}
           onResetTrip={handleResetTrip}
           onRenameTrip={handleRenameTrip}
           onNameStay={handleNameStay}

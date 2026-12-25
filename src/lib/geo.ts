@@ -45,6 +45,7 @@ export interface JourneySegment {
   avgSpeedKmh: number;
   maxSpeedKmh: number;
   mode: TransportMode;
+  isPassenger?: boolean;
   points: { lat: number; lng: number; timestamp: number; speedKmh: number }[];
 }
 
@@ -68,6 +69,7 @@ export interface DailyAnalytics {
   walkingMinutes: number;
   estimatedSteps: number;
   drivingKm: number;
+  fuelDrivingKm: number;
   drivingMinutes: number;
   segments: TimelineSegment[];
   storySummary: string;
@@ -611,6 +613,7 @@ export function computeDailyAnalytics(
     walkingMinutes,
     estimatedSteps,
     drivingKm,
+    fuelDrivingKm: drivingKm,
     drivingMinutes,
     segments,
     storySummary,
