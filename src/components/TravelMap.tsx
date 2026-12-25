@@ -31,6 +31,7 @@ interface TravelMapProps {
   livePosition: { lat: number; lng: number; accuracy?: number } | null;
   memberLocations?: MemberLiveLocation[];
   focusTarget?: { lat: number; lng: number; ts: number } | null;
+  selectedSegmentId?: string | null;
   onSelectStay?: (stay: StaySegment) => void;
 }
 
@@ -50,6 +51,7 @@ export default function TravelMap({
   livePosition,
   memberLocations = [],
   focusTarget,
+  selectedSegmentId,
   onSelectStay,
 }: TravelMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -175,6 +177,26 @@ export default function TravelMap({
           "line-width": 3.5,
           "line-dasharray": [0.4, 1.8],
           "line-opacity": 0.95,
+        },
+      });
+
+      map.addSource("selected-journey", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      });
+
+      map.addLayer({
+        id: "selected-journey-halo",
+        type: "line",
+        source: "selected-journey",
+        layout: {
+          "line-join": "round",
+          "line-cap": "round",
+        },
+        paint: {
+          "line-color": "#ffffff",
+          "line-width": 9,
+          "line-opacity": 0.45,
         },
       });
 
@@ -372,6 +394,49 @@ export default function TravelMap({
       map.once("load", updateData);
     }
   }, [segments, offlinePoints, onSelectStay]);
+
+  // Highlight & fly to selected Timeline segment
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !isMapLoadedRef.current) return;
+
+    const selSrc = map.getSource("selected-journey") as
+      | maplibregl.GeoJSONSource
+      | undefined;
+
+    if (!selectedSegmentId) {
+      selSrc?.setData({ type: "FeatureCollection", features: [] });
+      return;
+    }
+
+    const seg = segments.find((s) => s.id === selectedSegmentId);
+    if (!seg) {
+      selSrc?.setData({ type: "FeatureCollection", features: [] });
+      return;
+    }
+
+    if (seg.type === "stay") {
+      selSrc?.setData({ type: "FeatureCollection", features: [] });
+      map.flyTo({ center: [seg.lng, seg.lat], zoom: 16, duration: 750 });
+    } else if (seg.points.length >= 2) {
+      selSrc?.setData({
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            properties: {},
+            geometry: {
+              type: "LineString",
+              coordinates: seg.points.map((p) => [p.lng, p.lat]),
+            },
+          },
+        ],
+      });
+      const b = new maplibregl.LngLatBounds();
+      for (const p of seg.points) b.extend([p.lng, p.lat]);
+      map.fitBounds(b, { padding: 90, maxZoom: 16, duration: 750 });
+    }
+  }, [selectedSegmentId, segments]);
 
   // Live position marker
   useEffect(() => {

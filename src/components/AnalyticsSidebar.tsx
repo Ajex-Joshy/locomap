@@ -106,6 +106,8 @@ interface AnalyticsSidebarProps {
   monthlyWeeks?: MonthlyWeek[];
   trips: TripOdometer[];
   fuelData?: FuelDashboardData | null;
+  selectedSegmentId?: string | null;
+  onSelectSegment?: (seg: StaySegment | import("@/lib/geo").JourneySegment) => void;
   onOpenFuelLog?: () => void;
   onDeleteFuelLog?: (id: number) => void;
   onTogglePassenger?: (journeyId: string, isPassenger: boolean) => void;
@@ -182,6 +184,8 @@ export default function AnalyticsSidebar({
   monthlyWeeks = [],
   trips,
   fuelData,
+  selectedSegmentId,
+  onSelectSegment,
   onOpenFuelLog,
   onDeleteFuelLog,
   onTogglePassenger,
@@ -513,9 +517,14 @@ export default function AnalyticsSidebar({
                     seg.type === "stay" ? (
                       <div
                         key={seg.id}
-                        className="relative flex items-start justify-between gap-2"
+                        onClick={() => onSelectSegment?.(seg)}
+                        className={`relative flex cursor-pointer items-start justify-between gap-2 rounded-lg px-2 py-1 -mx-2 transition ${
+                          selectedSegmentId === seg.id
+                            ? "bg-emerald-500/15 ring-1 ring-emerald-400/40"
+                            : "hover:bg-white/[0.04]"
+                        }`}
                       >
-                        <span className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-emerald-400 ring-4 ring-zinc-950" />
+                        <span className="absolute -left-[13px] top-2.5 h-2 w-2 rounded-full bg-emerald-400 ring-4 ring-zinc-950" />
                         <div>
                           <div className="text-xs font-medium text-zinc-100">
                             {seg.placeName ||
@@ -529,7 +538,10 @@ export default function AnalyticsSidebar({
                         </div>
                         {!seg.isCustomPlace && (
                           <button
-                            onClick={() => onNameStay(seg)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onNameStay(seg);
+                            }}
                             className="flex shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-emerald-400/50 hover:text-emerald-300 transition"
                             title="Save custom name (e.g. Home, Office)"
                           >
@@ -540,9 +552,14 @@ export default function AnalyticsSidebar({
                     ) : (
                       <div
                         key={seg.id}
-                        className="relative flex items-center justify-between gap-2 py-0.5"
+                        onClick={() => onSelectSegment?.(seg)}
+                        className={`relative flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 -mx-2 transition ${
+                          selectedSegmentId === seg.id
+                            ? "bg-white/10 ring-1 ring-white/30"
+                            : "hover:bg-white/[0.04]"
+                        }`}
                       >
-                        <span className="absolute -left-[19.5px] h-1.5 w-1.5 rounded-full bg-zinc-600 ring-4 ring-zinc-950" />
+                        <span className="absolute -left-[11.5px] h-1.5 w-1.5 rounded-full bg-zinc-600 ring-4 ring-zinc-950" />
                         <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 tabular-nums">
                           {seg.mode !== "stationary"
                             ? MODE_META[seg.mode].icon
@@ -561,9 +578,10 @@ export default function AnalyticsSidebar({
                         {seg.mode !== "walking" && onTogglePassenger && (
                           <button
                             type="button"
-                            onClick={() =>
-                              onTogglePassenger(seg.id, !seg.isPassenger)
-                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onTogglePassenger(seg.id, !seg.isPassenger);
+                            }}
                             className={`shrink-0 rounded-full border px-2 py-0.5 text-[9px] font-medium transition ${
                               seg.isPassenger
                                 ? "border-sky-400/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25"

@@ -84,6 +84,9 @@ export default function LocoMapDashboard() {
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isFuelModalOpen, setIsFuelModalOpen] = useState(false);
   const [fuelData, setFuelData] = useState<FuelDashboardData | null>(null);
+  const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(
+    null
+  );
   const [members, setMembers] = useState<MemberRow[]>([]);
   const [memberLocations, setMemberLocations] = useState<MemberLiveLocation[]>(
     []
@@ -235,6 +238,7 @@ export default function LocoMapDashboard() {
 
   useEffect(() => {
     if (!selectedDate || authState !== "authenticated") return;
+    setSelectedSegmentId(null);
     fetchAnalytics(selectedDate);
   }, [selectedDate, authState, fetchAnalytics]);
 
@@ -870,6 +874,7 @@ export default function LocoMapDashboard() {
           livePosition={livePosition}
           memberLocations={memberLocations}
           focusTarget={focusTarget}
+          selectedSegmentId={selectedSegmentId}
           onSelectStay={handleNameStay}
         />
 
@@ -916,6 +921,11 @@ export default function LocoMapDashboard() {
           monthlyWeeks={data?.monthlyWeeks ?? []}
           trips={data?.trips ?? []}
           fuelData={fuelData}
+          selectedSegmentId={selectedSegmentId}
+          onSelectSegment={(seg) => {
+            setSelectedSegmentId((prev) => (prev === seg.id ? null : seg.id));
+            setMobileTab("map");
+          }}
           onOpenFuelLog={() => setIsFuelModalOpen(true)}
           onDeleteFuelLog={handleDeleteFuelLog}
           onTogglePassenger={handleTogglePassenger}
