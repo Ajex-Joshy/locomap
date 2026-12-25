@@ -91,7 +91,7 @@ export interface FuelSettings {
 
 let sqliteInstance: DatabaseSync | null = null;
 let pgPool: Pool | null = null;
-let pgInitialized = false;
+let pgInitPromise: Promise<void> | null = null;
 
 function getPostgresUrl(): string | undefined {
   return process.env.DATABASE_URL || process.env.POSTGRES_URL || undefined;
@@ -231,8 +231,10 @@ async function getPg(): Promise<Pool> {
     });
   }
 
-  if (!pgInitialized) {
-    await pgPool.query(`
+  if (!pgInitPromise) {
+    pgInitPromise = pgPool
+      .query(
+        `
       CREATE TABLE IF NOT EXISTS location_points (
         id SERIAL PRIMARY KEY,
         lat DOUBLE PRECISION NOT NULL,
@@ -245,6 +247,7 @@ async function getPg(): Promise<Pool> {
         source TEXT NOT NULL DEFAULT 'browser',
         battery DOUBLE PRECISION,
         h3_index TEXT,
+        member_id TEXT NOT NULL DEFAULT 'me',
         created_at BIGINT NOT NULL
       );
 
@@ -317,10 +320,16 @@ async function getPg(): Promise<Pool> {
 
       CREATE INDEX IF NOT EXISTS idx_location_points_member
         ON location_points(member_id, timestamp);
-    `);
-    pgInitialized = true;
+    `
+      )
+      .then(() => {})
+      .catch((err) => {
+        pgInitPromise = null;
+        throw err;
+      });
   }
 
+  await pgInitPromise;
   return pgPool;
 }
 

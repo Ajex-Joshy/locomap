@@ -408,6 +408,11 @@ export default function AnalyticsSidebar({
                       isRefreshing ? "animate-spin text-emerald-400" : ""
                     }`}
                   />
+                  {isRefreshing && (
+                    <span className="text-emerald-400 font-medium">
+                      Updating...
+                    </span>
+                  )}
                 </button>
               </div>
 

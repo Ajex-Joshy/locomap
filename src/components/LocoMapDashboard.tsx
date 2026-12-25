@@ -133,6 +133,7 @@ export default function LocoMapDashboard() {
 
   const fetchAnalytics = useCallback(
     async (dateStr: string) => {
+      setIsRefreshing(true);
       try {
         const tzOffset = new Date().getTimezoneOffset();
         const headers: HeadersInit = accessToken
@@ -164,6 +165,8 @@ export default function LocoMapDashboard() {
         }
       } catch (err) {
         console.error("Failed to fetch analytics:", err);
+      } finally {
+        setIsRefreshing(false);
       }
     },
     [accessToken]
@@ -205,6 +208,9 @@ export default function LocoMapDashboard() {
           setAccessToken(session.access_token);
           setUserEmail(session.user?.email ?? null);
           setAuthState("authenticated");
+          if (window.location.hash.includes("access_token=")) {
+            window.history.replaceState({}, "", window.location.pathname);
+          }
         } else {
           setAuthState("locked");
         }
@@ -1150,7 +1156,14 @@ export default function LocoMapDashboard() {
           }`}
         >
           <BarChart3 className="h-4 w-4" />
-          Analytics ({mergedDaily?.totalKm ?? 0} km)
+          {isRefreshing ? (
+            <span className="flex items-center gap-1.5 text-emerald-400">
+              <span className="h-1.5 w-1.5 animate-ping rounded-full bg-emerald-400" />
+              Updating...
+            </span>
+          ) : (
+            <span>Analytics ({mergedDaily?.totalKm ?? 0} km)</span>
+          )}
         </button>
       </nav>
 
