@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type {
@@ -49,6 +49,295 @@ const MODE_COLORS: Record<TransportMode, string> = {
   transit: "#f59e0b",
 };
 
+type MapStyleMode = "dark" | "streets" | "satellite";
+
+const STYLE_STORAGE_KEY = "locomap_map_style";
+
+const SATELLITE_STYLE: maplibregl.StyleSpecification = {
+  version: 8,
+  sources: {
+    "esri-imagery": {
+      type: "raster",
+      tiles: [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+    },
+    "esri-transportation": {
+      type: "raster",
+      tiles: [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+    },
+    "esri-labels": {
+      type: "raster",
+      tiles: [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+    },
+  },
+  layers: [
+    { id: "esri-imagery-layer", type: "raster", source: "esri-imagery" },
+    {
+      id: "esri-transportation-layer",
+      type: "raster",
+      source: "esri-transportation",
+      paint: { "raster-opacity": 0.9 },
+    },
+    { id: "esri-labels-layer", type: "raster", source: "esri-labels" },
+  ],
+};
+
+function getMapStyleSpec(
+  mode: MapStyleMode
+): string | maplibregl.StyleSpecification {
+  if (mode === "streets") return "https://tiles.openfreemap.org/styles/liberty";
+  if (mode === "satellite") return SATELLITE_STYLE;
+  return "https://tiles.openfreemap.org/styles/dark";
+}
+
+function boostDarkLabels(map: maplibregl.Map) {
+  const trySet = (
+    layerId: string,
+    prop: "text-color" | "text-halo-color" | "text-halo-width",
+    val: string | number
+  ) => {
+    if (map.getLayer(layerId)) {
+      map.setPaintProperty(layerId, prop, val);
+    }
+  };
+
+  trySet("highway_name_other", "text-color", "#e4e4e7");
+  trySet("highway_name_other", "text-halo-color", "#09090b");
+  trySet("highway_name_other", "text-halo-width", 1.5);
+
+  trySet("highway_name_motorway", "text-color", "#fafafa");
+  trySet("highway_name_motorway", "text-halo-color", "#09090b");
+  trySet("highway_name_motorway", "text-halo-width", 1.5);
+
+  trySet("water_name", "text-color", "#7dd3fc");
+  trySet("water_name", "text-halo-color", "#09090b");
+  trySet("water_name", "text-halo-width", 1.5);
+
+  const placeLayers = [
+    "place_other",
+    "place_suburb",
+    "place_village",
+    "place_town",
+    "place_city",
+    "place_city_large",
+    "place_state",
+    "place_country_other",
+    "place_country_minor",
+    "place_country_major",
+  ];
+  for (const id of placeLayers) {
+    trySet(id, "text-color", "#f4f4f5");
+    trySet(id, "text-halo-color", "#09090b");
+    trySet(id, "text-halo-width", 1.5);
+  }
+}
+
+function ensureCustomLayers(map: maplibregl.Map) {
+  if (!map.getSource("fog-hexes")) {
+    map.addSource("fog-hexes", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+  }
+
+  if (!map.getLayer("fog-hexes-fill")) {
+    map.addLayer({
+      id: "fog-hexes-fill",
+      type: "fill",
+      source: "fog-hexes",
+      paint: {
+        "fill-color": "#10b981",
+        "fill-opacity": [
+          "interpolate",
+          ["linear"],
+          ["get", "visitCount"],
+          1,
+          0.14,
+          10,
+          0.28,
+          50,
+          0.42,
+        ],
+      },
+    });
+  }
+
+  if (!map.getLayer("fog-hexes-line")) {
+    map.addLayer({
+      id: "fog-hexes-line",
+      type: "line",
+      source: "fog-hexes",
+      paint: {
+        "line-color": "#34d399",
+        "line-width": 1,
+        "line-opacity": 0.35,
+      },
+    });
+  }
+
+  if (!map.getSource("journeys")) {
+    map.addSource("journeys", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+  }
+
+  if (!map.getLayer("journeys-glow")) {
+    map.addLayer({
+      id: "journeys-glow",
+      type: "line",
+      source: "journeys",
+      layout: {
+        "line-join": "round",
+        "line-cap": "round",
+      },
+      paint: {
+        "line-color": ["get", "color"],
+        "line-width": 8,
+        "line-opacity": 0.22,
+      },
+    });
+  }
+
+  if (!map.getLayer("journeys-line")) {
+    map.addLayer({
+      id: "journeys-line",
+      type: "line",
+      source: "journeys",
+      filter: ["!=", ["get", "mode"], "walking"],
+      layout: {
+        "line-join": "round",
+        "line-cap": "round",
+      },
+      paint: {
+        "line-color": ["get", "color"],
+        "line-width": 3.5,
+        "line-opacity": 0.95,
+      },
+    });
+  }
+
+  if (!map.getLayer("journeys-foot-line")) {
+    map.addLayer({
+      id: "journeys-foot-line",
+      type: "line",
+      source: "journeys",
+      filter: ["==", ["get", "mode"], "walking"],
+      layout: {
+        "line-join": "round",
+        "line-cap": "round",
+      },
+      paint: {
+        "line-color": "#10b981",
+        "line-width": 3.5,
+        "line-dasharray": [0.4, 1.8],
+        "line-opacity": 0.95,
+      },
+    });
+  }
+
+  if (!map.getSource("selected-journey")) {
+    map.addSource("selected-journey", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+  }
+
+  if (!map.getLayer("selected-journey-halo")) {
+    map.addLayer({
+      id: "selected-journey-halo",
+      type: "line",
+      source: "selected-journey",
+      layout: {
+        "line-join": "round",
+        "line-cap": "round",
+      },
+      paint: {
+        "line-color": "#ffffff",
+        "line-width": 9,
+        "line-opacity": 0.45,
+      },
+    });
+  }
+
+  if (!map.getSource("member-route")) {
+    map.addSource("member-route", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+  }
+
+  if (!map.getLayer("member-route-line")) {
+    map.addLayer({
+      id: "member-route-line",
+      type: "line",
+      source: "member-route",
+      layout: {
+        "line-join": "round",
+        "line-cap": "round",
+      },
+      paint: {
+        "line-color": ["get", "color"],
+        "line-width": 4,
+        "line-opacity": 0.9,
+      },
+    });
+  }
+
+  if (!map.getSource("offline-route")) {
+    map.addSource("offline-route", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+  }
+
+  if (!map.getLayer("offline-route-glow")) {
+    map.addLayer({
+      id: "offline-route-glow",
+      type: "line",
+      source: "offline-route",
+      layout: {
+        "line-join": "round",
+        "line-cap": "round",
+      },
+      paint: {
+        "line-color": "#fb7185",
+        "line-width": 8,
+        "line-opacity": 0.25,
+      },
+    });
+  }
+
+  if (!map.getLayer("offline-route-line")) {
+    map.addLayer({
+      id: "offline-route-line",
+      type: "line",
+      source: "offline-route",
+      layout: {
+        "line-join": "round",
+        "line-cap": "round",
+      },
+      paint: {
+        "line-color": "#fb7185",
+        "line-width": 3.5,
+        "line-dasharray": [2, 1.5],
+        "line-opacity": 0.95,
+      },
+    });
+  }
+}
+
 export default function TravelMap({
   segments,
   offlinePoints = [],
@@ -70,6 +359,33 @@ export default function TravelMap({
   const liveMarkerRef = useRef<maplibregl.Marker | null>(null);
   const isMapLoadedRef = useRef(false);
   const lastFittedKeyRef = useRef<string>("");
+  const [styleMode, setStyleMode] = useState<MapStyleMode>(() => {
+    if (typeof window === "undefined") return "dark";
+    const saved = window.localStorage.getItem(STYLE_STORAGE_KEY);
+    return saved === "streets" || saved === "satellite" || saved === "dark"
+      ? saved
+      : "dark";
+  });
+  const styleModeRef = useRef<MapStyleMode>(styleMode);
+  const initialStyleRef = useRef<MapStyleMode>(styleMode);
+  const latestDataRef = useRef({
+    fogHexes,
+    showFog,
+    segments,
+    offlinePoints,
+    selectedSegmentId,
+    memberRouteSegments,
+    memberRouteColor,
+  });
+  latestDataRef.current = {
+    fogHexes,
+    showFog,
+    segments,
+    offlinePoints,
+    selectedSegmentId,
+    memberRouteSegments,
+    memberRouteColor,
+  };
 
   // Initialize MapLibre once
   useEffect(() => {
@@ -79,7 +395,7 @@ export default function TravelMap({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: "https://tiles.openfreemap.org/styles/dark",
+      style: getMapStyleSpec(initialStyleRef.current),
       center: [77.5946, 12.9716],
       zoom: 12.5,
       pitch: 45,
@@ -97,174 +413,128 @@ export default function TravelMap({
       "bottom-right"
     );
 
-    map.on("load", () => {
+    const syncAfterStyle = () => {
       isMapLoadedRef.current = true;
+      if (styleModeRef.current === "dark") {
+        boostDarkLabels(map);
+      }
+      ensureCustomLayers(map);
 
-      map.addSource("fog-hexes", {
-        type: "geojson",
-        data: { type: "FeatureCollection", features: [] },
+      const d = latestDataRef.current;
+
+      // Sync fog
+      const fogVis = d.showFog ? "visible" : "none";
+      if (map.getLayer("fog-hexes-fill")) {
+        map.setLayoutProperty("fog-hexes-fill", "visibility", fogVis);
+        map.setLayoutProperty("fog-hexes-line", "visibility", fogVis);
+      }
+      const fogSrc = map.getSource("fog-hexes") as
+        | maplibregl.GeoJSONSource
+        | undefined;
+      fogSrc?.setData({
+        type: "FeatureCollection",
+        features: d.fogHexes.map((hex) => ({
+          type: "Feature",
+          properties: { h3Index: hex.h3Index, visitCount: hex.visitCount },
+          geometry: { type: "Polygon", coordinates: [hex.boundary] },
+        })),
       });
 
-      map.addLayer({
-        id: "fog-hexes-fill",
-        type: "fill",
-        source: "fog-hexes",
-        paint: {
-          "fill-color": "#10b981",
-          "fill-opacity": [
-            "interpolate",
-            ["linear"],
-            ["get", "visitCount"],
-            1,
-            0.14,
-            10,
-            0.28,
-            50,
-            0.42,
-          ],
-        },
+      // Sync journeys & offline
+      const journeys = d.segments.filter(
+        (s): s is JourneySegment => s.type === "journey"
+      );
+      const jSrc = map.getSource("journeys") as
+        | maplibregl.GeoJSONSource
+        | undefined;
+      jSrc?.setData({
+        type: "FeatureCollection",
+        features: journeys
+          .filter((j) => j.points.length >= 2)
+          .map((j) => ({
+            type: "Feature" as const,
+            properties: {
+              id: j.id,
+              mode: j.mode,
+              color: j.isPassenger
+                ? "#38bdf8"
+                : MODE_COLORS[j.mode] || "#f59e0b",
+              distanceKm: j.distanceKm,
+            },
+            geometry: {
+              type: "LineString" as const,
+              coordinates: j.points.map((p) => [p.lng, p.lat]),
+            },
+          })),
       });
 
-      map.addLayer({
-        id: "fog-hexes-line",
-        type: "line",
-        source: "fog-hexes",
-        paint: {
-          "line-color": "#34d399",
-          "line-width": 1,
-          "line-opacity": 0.35,
-        },
+      const offSrc = map.getSource("offline-route") as
+        | maplibregl.GeoJSONSource
+        | undefined;
+      offSrc?.setData({
+        type: "FeatureCollection",
+        features:
+          d.offlinePoints.length >= 2
+            ? [
+                {
+                  type: "Feature",
+                  properties: {},
+                  geometry: {
+                    type: "LineString",
+                    coordinates: d.offlinePoints.map((p) => [p.lng, p.lat]),
+                  },
+                },
+              ]
+            : [],
       });
 
-      map.addSource("journeys", {
-        type: "geojson",
-        data: { type: "FeatureCollection", features: [] },
+      // Sync selected journey
+      const selSrc = map.getSource("selected-journey") as
+        | maplibregl.GeoJSONSource
+        | undefined;
+      const selSeg = d.selectedSegmentId
+        ? d.segments.find((s) => s.id === d.selectedSegmentId)
+        : null;
+      selSrc?.setData({
+        type: "FeatureCollection",
+        features:
+          selSeg && selSeg.type === "journey" && selSeg.points.length >= 2
+            ? [
+                {
+                  type: "Feature",
+                  properties: {},
+                  geometry: {
+                    type: "LineString",
+                    coordinates: selSeg.points.map((p) => [p.lng, p.lat]),
+                  },
+                },
+              ]
+            : [],
       });
 
-      map.addLayer({
-        id: "journeys-glow",
-        type: "line",
-        source: "journeys",
-        layout: {
-          "line-join": "round",
-          "line-cap": "round",
-        },
-        paint: {
-          "line-color": ["get", "color"],
-          "line-width": 8,
-          "line-opacity": 0.22,
-        },
+      // Sync member route
+      const mSrc = map.getSource("member-route") as
+        | maplibregl.GeoJSONSource
+        | undefined;
+      const mJourneys = d.memberRouteSegments.filter(
+        (s): s is JourneySegment => s.type === "journey"
+      );
+      mSrc?.setData({
+        type: "FeatureCollection",
+        features: mJourneys
+          .filter((j) => j.points.length >= 2)
+          .map((j) => ({
+            type: "Feature" as const,
+            properties: { color: d.memberRouteColor },
+            geometry: {
+              type: "LineString" as const,
+              coordinates: j.points.map((p) => [p.lng, p.lat]),
+            },
+          })),
       });
+    };
 
-      map.addLayer({
-        id: "journeys-line",
-        type: "line",
-        source: "journeys",
-        filter: ["!=", ["get", "mode"], "walking"],
-        layout: {
-          "line-join": "round",
-          "line-cap": "round",
-        },
-        paint: {
-          "line-color": ["get", "color"],
-          "line-width": 3.5,
-          "line-opacity": 0.95,
-        },
-      });
-
-      map.addLayer({
-        id: "journeys-foot-line",
-        type: "line",
-        source: "journeys",
-        filter: ["==", ["get", "mode"], "walking"],
-        layout: {
-          "line-join": "round",
-          "line-cap": "round",
-        },
-        paint: {
-          "line-color": "#10b981",
-          "line-width": 3.5,
-          "line-dasharray": [0.4, 1.8],
-          "line-opacity": 0.95,
-        },
-      });
-
-      map.addSource("selected-journey", {
-        type: "geojson",
-        data: { type: "FeatureCollection", features: [] },
-      });
-
-      map.addLayer({
-        id: "selected-journey-halo",
-        type: "line",
-        source: "selected-journey",
-        layout: {
-          "line-join": "round",
-          "line-cap": "round",
-        },
-        paint: {
-          "line-color": "#ffffff",
-          "line-width": 9,
-          "line-opacity": 0.45,
-        },
-      });
-
-      map.addSource("member-route", {
-        type: "geojson",
-        data: { type: "FeatureCollection", features: [] },
-      });
-
-      map.addLayer({
-        id: "member-route-line",
-        type: "line",
-        source: "member-route",
-        layout: {
-          "line-join": "round",
-          "line-cap": "round",
-        },
-        paint: {
-          "line-color": ["get", "color"],
-          "line-width": 4,
-          "line-opacity": 0.9,
-        },
-      });
-
-      map.addSource("offline-route", {
-        type: "geojson",
-        data: { type: "FeatureCollection", features: [] },
-      });
-
-      map.addLayer({
-        id: "offline-route-glow",
-        type: "line",
-        source: "offline-route",
-        layout: {
-          "line-join": "round",
-          "line-cap": "round",
-        },
-        paint: {
-          "line-color": "#fb7185",
-          "line-width": 8,
-          "line-opacity": 0.25,
-        },
-      });
-
-      map.addLayer({
-        id: "offline-route-line",
-        type: "line",
-        source: "offline-route",
-        layout: {
-          "line-join": "round",
-          "line-cap": "round",
-        },
-        paint: {
-          "line-color": "#fb7185",
-          "line-width": 3.5,
-          "line-dasharray": [2, 1.5],
-          "line-opacity": 0.95,
-        },
-      });
-    });
+    map.on("style.load", syncAfterStyle);
 
     mapRef.current = map;
 
@@ -276,6 +546,21 @@ export default function TravelMap({
       isMapLoadedRef.current = false;
     };
   }, []);
+
+  // Switch map style (Dark / Streets / Satellite)
+  const handleChangeStyle = (next: MapStyleMode) => {
+    setStyleMode(next);
+    styleModeRef.current = next;
+    try {
+      window.localStorage.setItem(STYLE_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+    const map = mapRef.current;
+    if (!map) return;
+    isMapLoadedRef.current = false;
+    map.setStyle(getMapStyleSpec(next));
+  };
 
   // Update Fog of War hex layer
   useEffect(() => {
@@ -576,6 +861,29 @@ export default function TravelMap({
   return (
     <div className="relative h-full w-full min-h-[400px]">
       <div ref={containerRef} className="absolute inset-0 h-full w-full" />
+      {/* Map Style Switcher (Dark / Streets / Satellite) */}
+      <div className="pointer-events-auto absolute bottom-4 left-3 lg:left-[380px] z-10 flex items-center gap-0.5 rounded-full border border-white/10 bg-zinc-950/85 p-1 text-[11px] font-medium shadow-xl backdrop-blur-xl">
+        {(
+          [
+            { id: "dark", label: "Dark" },
+            { id: "streets", label: "Streets" },
+            { id: "satellite", label: "Satellite" },
+          ] as const
+        ).map((opt) => (
+          <button
+            key={opt.id}
+            type="button"
+            onClick={() => handleChangeStyle(opt.id)}
+            className={`rounded-full px-2.5 py-1 transition ${
+              styleMode === opt.id
+                ? "bg-white/15 text-white shadow-sm"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
       {/* Subtle Mode Legend */}
       <div className="pointer-events-none absolute bottom-4 right-14 hidden sm:flex items-center gap-3 rounded-full border border-white/10 bg-zinc-950/80 px-3 py-1.5 text-[11px] text-zinc-400 backdrop-blur-xl">
         <span className="flex items-center gap-1.5">
