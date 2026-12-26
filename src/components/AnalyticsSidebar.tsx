@@ -120,6 +120,8 @@ interface AnalyticsSidebarProps {
   fuelData?: FuelDashboardData | null;
   selectedSegmentId?: string | null;
   onSelectSegment?: (seg: StaySegment | import("@/lib/geo").JourneySegment) => void;
+  viewingMember?: { name: string; color: string } | null;
+  onExitMemberView?: () => void;
   onOpenFuelLog?: () => void;
   onDeleteFuelLog?: (id: number) => void;
   onTogglePassenger?: (journeyId: string, isPassenger: boolean) => void;
@@ -214,6 +216,8 @@ export default function AnalyticsSidebar({
   fuelData,
   selectedSegmentId,
   onSelectSegment,
+  viewingMember,
+  onExitMemberView,
   onOpenFuelLog,
   onDeleteFuelLog,
   onTogglePassenger,
@@ -350,6 +354,30 @@ export default function AnalyticsSidebar({
           </button>
         </div>
       </div>
+
+      {/* Viewing Member Banner */}
+      {viewingMember && (
+        <div className="flex shrink-0 items-center justify-between border-b border-white/[0.07] bg-white/[0.04] px-4 py-2 text-xs">
+          <div className="flex items-center gap-2">
+            <span
+              className="h-2.5 w-2.5 rounded-full"
+              style={{ backgroundColor: viewingMember.color }}
+            />
+            <span className="font-medium text-white">
+              {viewingMember.name}&apos;s Timeline
+            </span>
+          </div>
+          {onExitMemberView && (
+            <button
+              type="button"
+              onClick={onExitMemberView}
+              className="rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-0.5 text-[10px] font-medium text-zinc-200 hover:bg-white/15 transition"
+            >
+              Back to Me
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Segmented View Switcher: Day | Insights */}
       <div className="shrink-0 border-b border-white/[0.06] px-4 py-2">

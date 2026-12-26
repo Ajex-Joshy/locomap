@@ -97,6 +97,7 @@ export default function LocoMapDashboard() {
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [selectedMemberDaily, setSelectedMemberDaily] =
     useState<DailyAnalytics | null>(null);
+  const [showMemberInSidebar, setShowMemberInSidebar] = useState(false);
   const [focusTarget, setFocusTarget] = useState<{
     lat: number;
     lng: number;
@@ -1032,6 +1033,7 @@ export default function LocoMapDashboard() {
                 onClick={() => {
                   setSelectedMemberId(null);
                   setSelectedMemberDaily(null);
+                  setShowMemberInSidebar(false);
                 }}
                 className="rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
               >
@@ -1049,6 +1051,16 @@ export default function LocoMapDashboard() {
                       {selectedMemberDaily.movingMinutes}m moving
                     </span>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMemberInSidebar(true);
+                      setMobileTab("analytics");
+                    }}
+                    className="mt-2.5 w-full rounded-xl border border-white/10 bg-white/[0.06] py-1.5 text-[11px] font-medium text-white hover:bg-white/12 transition"
+                  >
+                    View Full Timeline
+                  </button>
                   {selectedMemberDaily.segments.length > 0 && (
                     <div className="mt-2 max-h-24 space-y-1 overflow-y-auto text-[10px] text-zinc-400">
                       {selectedMemberDaily.segments
@@ -1099,7 +1111,11 @@ export default function LocoMapDashboard() {
         <AnalyticsSidebar
           selectedDate={selectedDate}
           onSelectDate={setSelectedDate}
-          daily={mergedDaily}
+          daily={
+            showMemberInSidebar && selectedMemberDaily
+              ? selectedMemberDaily
+              : mergedDaily
+          }
           recentDays={data?.recentDays ?? []}
           allTime={data?.allTime ?? null}
           periods={data?.periods ?? null}
@@ -1110,8 +1126,17 @@ export default function LocoMapDashboard() {
           onRefresh={handleManualRefresh}
           monthlyWeeks={data?.monthlyWeeks ?? []}
           trips={data?.trips ?? []}
-          fuelData={fuelData}
+          fuelData={showMemberInSidebar ? null : fuelData}
           selectedSegmentId={selectedSegmentId}
+          viewingMember={
+            showMemberInSidebar && selectedMemberLoc
+              ? {
+                  name: selectedMemberLoc.name,
+                  color: selectedMemberLoc.color,
+                }
+              : null
+          }
+          onExitMemberView={() => setShowMemberInSidebar(false)}
           onSelectSegment={(seg) => {
             setSelectedSegmentId((prev) => (prev === seg.id ? null : seg.id));
             setMobileTab("map");

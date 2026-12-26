@@ -133,6 +133,22 @@ export async function GET(req: NextRequest) {
           }),
           snapSparseJourneysToRoads(jSegs),
         ]);
+
+        if (jSegs.length > 0) {
+          let totalKm = 0;
+          let walkingKm = 0;
+          let drivingKm = 0;
+          for (const j of jSegs) {
+            totalKm += j.distanceKm;
+            if (j.mode === "walking") walkingKm += j.distanceKm;
+            else if (j.mode !== "stationary") drivingKm += j.distanceKm;
+          }
+          memberDaily.totalKm = Number(totalKm.toFixed(2));
+          memberDaily.walkingKm = Number(walkingKm.toFixed(2));
+          memberDaily.drivingKm = Number(drivingKm.toFixed(2));
+          memberDaily.estimatedSteps = Math.round(memberDaily.walkingKm * 1312);
+          memberDaily.activeKm = memberDaily.walkingKm;
+        }
       }
     }
 
