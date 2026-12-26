@@ -536,6 +536,29 @@ export function computeDailyAnalytics(
   const points = filterCleanPoints(rawPoints);
   const segments = segmentDayTimeline(points, savedPlaces);
 
+  // For past calendar days, if the final segment is a stay with no later
+  // departure recorded that day, extend it to 11:59 PM so overnight stays
+  // aren't cut off at the phone's last quiet-mode ping.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date) && segments.length > 0) {
+    const todayLocal = new Date(Date.now() - tzOffsetMin * 60_000)
+      .toISOString()
+      .slice(0, 10);
+    if (date < todayLocal) {
+      const lastSeg = segments[segments.length - 1];
+      if (lastSeg.type === "stay") {
+        const dayStartUtc =
+          Date.parse(`${date}T00:00:00.000Z`) + tzOffsetMin * 60_000;
+        const dayEndUtc = dayStartUtc + 24 * 60 * 60 * 1000 - 1;
+        if (lastSeg.endTime < dayEndUtc) {
+          lastSeg.endTime = dayEndUtc;
+          lastSeg.durationMinutes = Math.round(
+            (dayEndUtc - lastSeg.startTime) / 60_000
+          );
+        }
+      }
+    }
+  }
+
   const kmByMode: Record<TransportMode, number> = {
     stationary: 0,
     walking: 0,
