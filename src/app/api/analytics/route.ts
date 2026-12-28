@@ -67,12 +67,26 @@ export async function GET(req: NextRequest) {
       hexCounts.set(hex, (hexCounts.get(hex) || 0) + 1);
     }
 
+    const getPrevDayLastPoint = (dateStr: string): LocationPointRow | null => {
+      const prevMs = Date.parse(`${dateStr}T00:00:00.000Z`) - 86_400_000;
+      if (Number.isNaN(prevMs)) return null;
+      const prevDate = new Date(prevMs).toISOString().slice(0, 10);
+      const prevPts = byDate.get(prevDate);
+      if (!prevPts || prevPts.length === 0) return null;
+      for (let k = prevPts.length - 1; k >= 0; k--) {
+        const p = prevPts[k];
+        if (p.accuracy == null || p.accuracy <= 350) return p;
+      }
+      return null;
+    };
+
     const dayPoints = byDate.get(requestedDate) || [];
     const daily = computeDailyAnalytics(
       requestedDate,
       dayPoints,
       savedPlaces,
-      tzOffsetMin
+      tzOffsetMin,
+      getPrevDayLastPoint(requestedDate)
     );
 
     // Reverse-geocode any stays in the selected day that don't have a custom place name
@@ -159,8 +173,9 @@ export async function GET(req: NextRequest) {
     await Promise.all(
       otherDates.map(async (d) => {
         const pts = byDate.get(d) || [];
+        const prevPt = getPrevDayLastPoint(d);
         const lastTs = pts.length > 0 ? pts[pts.length - 1].timestamp : 0;
-        const cacheKey = `${d}|${pts.length}|${lastTs}|${placesSig}|${tzOffsetMin}`;
+        const cacheKey = `${d}|${pts.length}|${lastTs}|${prevPt?.timestamp ?? 0}|${placesSig}|${tzOffsetMin}`;
         if (d < todayLocal) {
           const cached = pastDayCache.get(cacheKey);
           if (cached) {
@@ -169,7 +184,13 @@ export async function GET(req: NextRequest) {
           }
         }
 
-        const stats = computeDailyAnalytics(d, pts, savedPlaces, tzOffsetMin);
+        const stats = computeDailyAnalytics(
+          d,
+          pts,
+          savedPlaces,
+          tzOffsetMin,
+          prevPt
+        );
         const jSegs = stats.segments.filter(
           (s): s is JourneySegment => s.type === "journey"
         );

@@ -112,15 +112,25 @@ export async function GET(req: NextRequest) {
         const startUtc =
           Date.parse(`${requestedDate}T00:00:00.000Z`) + tzOffsetMin * 60_000;
         const endUtc = startUtc + 24 * 60 * 60 * 1000 - 1;
-        const pts = await getLocationPoints({
+        const rawRangePts = await getLocationPoints({
           memberId: target.id,
-          dateRange: [startUtc, endUtc],
+          dateRange: [startUtc - 18 * 3_600_000, endUtc],
         });
+        const pts = rawRangePts.filter((p) => p.timestamp >= startUtc);
+        let prevLastPt = null;
+        for (let k = rawRangePts.length - 1; k >= 0; k--) {
+          const p = rawRangePts[k];
+          if (p.timestamp < startUtc && (p.accuracy == null || p.accuracy <= 350)) {
+            prevLastPt = p;
+            break;
+          }
+        }
         memberDaily = computeDailyAnalytics(
           requestedDate,
           pts,
           savedPlaces,
-          tzOffsetMin
+          tzOffsetMin,
+          prevLastPt
         );
         const jSegs = memberDaily.segments.filter(
           (s): s is JourneySegment => s.type === "journey"

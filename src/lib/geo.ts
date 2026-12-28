@@ -566,30 +566,73 @@ export function computeDailyAnalytics(
   date: string,
   rawPoints: RawPoint[],
   savedPlaces: NamedPlace[] = [],
-  tzOffsetMin = 0
+  tzOffsetMin = 0,
+  prevDayLastPoint?: RawPoint | null
 ): DailyAnalytics {
   const points = filterCleanPoints(rawPoints);
-  const segments = segmentDayTimeline(points, savedPlaces);
+  const isCalendarDay = /^\d{4}-\d{2}-\d{2}$/.test(date);
 
-  // For past calendar days, if the final segment is a stay with no later
-  // departure recorded that day, extend it to 11:59 PM so overnight stays
-  // aren't cut off at the phone's last quiet-mode ping.
-  if (/^\d{4}-\d{2}-\d{2}$/.test(date) && segments.length > 0) {
+  // Carry over previous day's last known location as a 12:00 AM anchor when
+  // the first ping of the day arrives later in the morning (within 18h).
+  let timelineInput = points;
+  if (isCalendarDay && prevDayLastPoint) {
+    const dayStartUtc =
+      Date.parse(`${date}T00:00:00.000Z`) + tzOffsetMin * 60_000;
+    const sincePrevMs = dayStartUtc - prevDayLastPoint.timestamp;
+    if (
+      sincePrevMs >= 0 &&
+      sincePrevMs <= 18 * 3_600_000 &&
+      (points.length === 0 || points[0].timestamp - dayStartUtc > 4 * 60_000)
+    ) {
+      timelineInput = [
+        { ...prevDayLastPoint, timestamp: dayStartUtc, speed: 0 },
+        ...points,
+      ];
+    }
+  }
+
+  const segments = segmentDayTimeline(timelineInput, savedPlaces);
+
+  // For past calendar days, ensure the timeline reaches 11:59 PM:
+  // - If the final segment is a stay, extend it to 11:59 PM.
+  // - If the final segment is a journey, add an arrival stay from its end to 11:59 PM.
+  if (isCalendarDay && segments.length > 0) {
     const todayLocal = new Date(Date.now() - tzOffsetMin * 60_000)
       .toISOString()
       .slice(0, 10);
     if (date < todayLocal) {
+      const dayStartUtc =
+        Date.parse(`${date}T00:00:00.000Z`) + tzOffsetMin * 60_000;
+      const dayEndUtc = dayStartUtc + 24 * 60 * 60 * 1000 - 1;
       const lastSeg = segments[segments.length - 1];
+
       if (lastSeg.type === "stay") {
-        const dayStartUtc =
-          Date.parse(`${date}T00:00:00.000Z`) + tzOffsetMin * 60_000;
-        const dayEndUtc = dayStartUtc + 24 * 60 * 60 * 1000 - 1;
         if (lastSeg.endTime < dayEndUtc) {
           lastSeg.endTime = dayEndUtc;
           lastSeg.durationMinutes = Math.round(
             (dayEndUtc - lastSeg.startTime) / 60_000
           );
         }
+      } else if (
+        lastSeg.type === "journey" &&
+        lastSeg.points.length > 0 &&
+        dayEndUtc - lastSeg.endTime >= 4 * 60_000
+      ) {
+        const endPt = lastSeg.points[lastSeg.points.length - 1];
+        const matched = matchSavedPlace(endPt.lat, endPt.lng, savedPlaces);
+        segments.push({
+          type: "stay",
+          id: `stay-${lastSeg.endTime}`,
+          lat: Number(endPt.lat.toFixed(6)),
+          lng: Number(endPt.lng.toFixed(6)),
+          startTime: lastSeg.endTime,
+          endTime: dayEndUtc,
+          durationMinutes: Math.round((dayEndUtc - lastSeg.endTime) / 60_000),
+          pointCount: 1,
+          placeName: matched?.name,
+          placeCategory: matched?.category,
+          isCustomPlace: Boolean(matched),
+        });
       }
     }
   }
