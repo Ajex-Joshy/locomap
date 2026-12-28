@@ -3,6 +3,93 @@ import { haversineKm, type JourneySegment } from "./geo";
 
 type Point = JourneySegment["points"][number];
 
+function pathKm(points: { lat: number; lng: number }[]): number {
+  let km = 0;
+  for (let i = 1; i < points.length; i++) {
+    km += haversineKm(
+      points[i - 1].lat,
+      points[i - 1].lng,
+      points[i].lat,
+      points[i].lng
+    );
+  }
+  return km;
+}
+
+/**
+ * Map-matches a dense GPS chunk (<=70 points) onto real roads via OSRM /match/v1/driving.
+ * Uses strict distance sanity bounds (0.90x .. 1.22x + 0.2km) to reject fake loops.
+ */
+async function matchChunkWithOsrm(
+  chunk: Point[]
+): Promise<[number, number][] | null> {
+  if (chunk.length < 4) return null;
+
+  const key = `match1:${chunk[0].timestamp}:${chunk[chunk.length - 1].timestamp}:${chunk.length}`;
+  try {
+    const cached = await getCachedGeocode(key);
+    if (cached) {
+      return JSON.parse(cached) as [number, number][];
+    }
+  } catch {
+    // ignore cache miss
+  }
+
+  // OSRM /match requires strictly increasing integer unix timestamps (seconds)
+  const deduped: { pt: Point; sec: number }[] = [];
+  for (const pt of chunk) {
+    const sec = Math.floor(pt.timestamp / 1000);
+    if (deduped.length === 0 || sec > deduped[deduped.length - 1].sec) {
+      deduped.push({ pt, sec });
+    }
+  }
+  if (deduped.length < 4) return null;
+
+  const gpsKm = pathKm(deduped.map((d) => d.pt));
+  if (gpsKm < 0.08) return null;
+
+  try {
+    const coordsStr = deduped
+      .map((d) => `${d.pt.lng},${d.pt.lat}`)
+      .join(";");
+    const tsStr = deduped.map((d) => d.sec).join(";");
+    const radStr = deduped.map(() => "30").join(";");
+    const url = `https://router.project-osrm.org/match/v1/driving/${coordsStr}?overview=full&geometries=geojson&timestamps=${tsStr}&radiuses=${radStr}&gaps=ignore&tidy=true`;
+
+    const res = await fetch(url, {
+      headers: { "User-Agent": "LocoMap/1.0" },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+
+    const json = (await res.json()) as {
+      code?: string;
+      matchings?: {
+        distance: number;
+        geometry?: { coordinates?: [number, number][] };
+      }[];
+    };
+
+    if (json.code !== "Ok" || !json.matchings || json.matchings.length !== 1) {
+      return null;
+    }
+
+    const matched = json.matchings[0];
+    const coords = matched.geometry?.coordinates;
+    if (!coords || coords.length < 2) return null;
+
+    const matchedKm = matched.distance / 1000;
+    if (matchedKm < gpsKm * 0.9 || matchedKm > gpsKm * 1.22 + 0.2) {
+      return null;
+    }
+
+    await saveCachedGeocode(key, JSON.stringify(coords)).catch(() => {});
+    return coords;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Routes a single sparse gap (>250m) between two points via OSRM /route/v1/driving,
  * cached by rounded endpoints. Rejects implausible detours (>2.5x straight-line + 0.3km).
@@ -84,8 +171,9 @@ function smoothWalkingSegment(seg: JourneySegment): void {
 
 /**
  * 1. Smooths Foot segments to remove minor GPS wobble.
- * 2. Snaps ONLY individual sparse gaps (>250m) in Drive segments to real roads via OSRM,
- *    preserving all dense GPS-recorded points so OSRM never invents detour loops.
+ * 2. Map-matches dense Drive runs (<=250m spacing) via chunked OSRM /match/v1/driving
+ *    with strict distance sanity bounds so curves/hairpins hug the real road without fake loops.
+ * 3. Bridges sparse Drive gaps (>250m) via cached OSRM pair routing.
  */
 export async function snapSparseJourneysToRoads(
   segments: JourneySegment[]
@@ -99,46 +187,83 @@ export async function snapSparseJourneysToRoads(
         return;
       }
 
-      const gapIndices: number[] = [];
+      // Partition into dense runs (gaps <= 250m) separated by sparse gaps (> 250m)
+      const runs: Point[][] = [];
+      let currentRun: Point[] = [seg.points[0]];
+
       for (let i = 1; i < seg.points.length; i++) {
-        const dKm = haversineKm(
-          seg.points[i - 1].lat,
-          seg.points[i - 1].lng,
-          seg.points[i].lat,
-          seg.points[i].lng
-        );
+        const prev = seg.points[i - 1];
+        const curr = seg.points[i];
+        const dKm = haversineKm(prev.lat, prev.lng, curr.lat, curr.lng);
         if (dKm > 0.25) {
-          gapIndices.push(i);
+          runs.push(currentRun);
+          currentRun = [curr];
+        } else {
+          currentRun.push(curr);
         }
       }
+      runs.push(currentRun);
 
-      if (gapIndices.length === 0) return;
+      // Process each dense run via chunked OSRM /match
+      const processedRuns: Point[][] = await Promise.all(
+        runs.map(async (run) => {
+          if (run.length < 4) return run;
 
-      const gapCoordsMap = new Map<number, [number, number][]>();
-      await Promise.all(
-        gapIndices.slice(0, 12).map(async (idx) => {
-          const p1 = seg.points[idx - 1];
-          const p2 = seg.points[idx];
-          const straightKm = haversineKm(p1.lat, p1.lng, p2.lat, p2.lng);
-          const coords = await fetchOsrmPairRoute(p1, p2, straightKm);
-          if (coords && coords.length > 2) {
-            gapCoordsMap.set(idx, coords);
+          const chunks: Point[][] = [];
+          for (let s = 0; s < run.length; s += 69) {
+            const slice = run.slice(s, s + 70);
+            if (slice.length >= 2) chunks.push(slice);
+            if (s + 70 >= run.length) break;
           }
+
+          const matchedChunks = await Promise.all(
+            chunks.map(async (chunk) => {
+              const coords = await matchChunkWithOsrm(chunk);
+              if (!coords || coords.length < 2) return chunk;
+              const startTs = chunk[0].timestamp;
+              const endTs = chunk[chunk.length - 1].timestamp;
+              const dt = endTs - startTs;
+              const n = coords.length;
+              return coords.map(([lng, lat], idx) => ({
+                lat,
+                lng,
+                timestamp: Math.round(startTs + (dt * idx) / Math.max(1, n - 1)),
+                speedKmh: seg.avgSpeedKmh,
+              }));
+            })
+          );
+
+          const stitched: Point[] = [];
+          for (let c = 0; c < matchedChunks.length; c++) {
+            const pts = matchedChunks[c];
+            if (c === 0) stitched.push(...pts);
+            else stitched.push(...pts.slice(1));
+          }
+          return stitched;
         })
       );
 
-      if (gapCoordsMap.size === 0) return;
+      // Bridge sparse gaps (> 250m) between consecutive runs
+      const gapBridges: ([number, number][] | null)[] = await Promise.all(
+        runs.slice(0, -1).map(async (run, idx) => {
+          if (idx >= 12) return null;
+          const p1 = run[run.length - 1];
+          const p2 = runs[idx + 1][0];
+          const straightKm = haversineKm(p1.lat, p1.lng, p2.lat, p2.lng);
+          return fetchOsrmPairRoute(p1, p2, straightKm);
+        })
+      );
 
-      const rebuilt: Point[] = [seg.points[0]];
-      for (let i = 1; i < seg.points.length; i++) {
-        const p1 = seg.points[i - 1];
-        const p2 = seg.points[i];
-        const coords = gapCoordsMap.get(i);
-        if (coords && coords.length > 2) {
+      const rebuilt: Point[] = [...processedRuns[0]];
+      for (let r = 1; r < processedRuns.length; r++) {
+        const p1 = runs[r - 1][runs[r - 1].length - 1];
+        const p2 = runs[r][0];
+        const bridge = gapBridges[r - 1];
+        if (bridge && bridge.length > 2) {
           const dt = p2.timestamp - p1.timestamp;
-          const innerCount = coords.length - 2;
+          const innerCount = bridge.length - 2;
           for (let k = 1; k <= innerCount; k++) {
-            const [lng, lat] = coords[k];
+            const [lng, lat] = bridge[k];
             rebuilt.push({
               lat,
               lng,
@@ -147,20 +272,13 @@ export async function snapSparseJourneysToRoads(
             });
           }
         }
-        rebuilt.push(p2);
+        rebuilt.push(...processedRuns[r]);
       }
 
-      seg.points = rebuilt;
-      let totalKm = 0;
-      for (let i = 1; i < rebuilt.length; i++) {
-        totalKm += haversineKm(
-          rebuilt[i - 1].lat,
-          rebuilt[i - 1].lng,
-          rebuilt[i].lat,
-          rebuilt[i].lng
-        );
+      if (rebuilt.length >= 2) {
+        seg.points = rebuilt;
+        seg.distanceKm = Number(pathKm(rebuilt).toFixed(2));
       }
-      seg.distanceKm = Number(totalKm.toFixed(2));
     })
   );
 }
