@@ -17,7 +17,8 @@ function pathKm(points: { lat: number; lng: number }[]): number {
 }
 
 /**
- * Map-matches a dense GPS chunk (<=70 points) onto real roads via OSRM /match/v1/driving.
+ * Map-matches a dense GPS chunk (<=8 points) onto real roads via OSRM /match/v1/driving.
+ * Public OSRM rejects >10 points with 400 TooBig, so chunks are capped at 8 points.
  * Uses strict distance sanity bounds (0.90x .. 1.22x + 0.2km) to reject fake loops.
  */
 async function matchChunkWithOsrm(
@@ -25,7 +26,7 @@ async function matchChunkWithOsrm(
 ): Promise<[number, number][] | null> {
   if (chunk.length < 4) return null;
 
-  const key = `match2:${chunk[0].timestamp}:${chunk[chunk.length - 1].timestamp}:${chunk.length}`;
+  const key = `match3:${chunk[0].timestamp}:${chunk[chunk.length - 1].timestamp}:${chunk.length}`;
   try {
     const cached = await getCachedGeocode(key);
     if (cached) {
@@ -211,34 +212,57 @@ export async function snapSparseJourneysToRoads(
       }
       runs.push(currentRun);
 
-      // Process each dense run via chunked OSRM /match
+      // Process each dense run via batched 8-point OSRM /match chunks
       const processedRuns: Point[][] = await Promise.all(
         runs.map(async (run) => {
           if (run.length < 4) return run;
 
+          // Thin dense low-speed clusters (<40m spacing) while keeping endpoints
+          const thinned: Point[] = [run[0]];
+          for (let i = 1; i < run.length - 1; i++) {
+            const last = thinned[thinned.length - 1];
+            if (
+              haversineKm(last.lat, last.lng, run[i].lat, run[i].lng) >= 0.04
+            ) {
+              thinned.push(run[i]);
+            }
+          }
+          thinned.push(run[run.length - 1]);
+          if (thinned.length < 4) return run;
+
           const chunks: Point[][] = [];
-          for (let s = 0; s < run.length; s += 69) {
-            const slice = run.slice(s, s + 70);
+          for (let s = 0; s < thinned.length; s += 7) {
+            const slice = thinned.slice(s, s + 8);
             if (slice.length >= 2) chunks.push(slice);
-            if (s + 70 >= run.length) break;
+            if (s + 8 >= thinned.length) break;
           }
 
-          const matchedChunks = await Promise.all(
-            chunks.map(async (chunk) => {
-              const coords = await matchChunkWithOsrm(chunk);
-              if (!coords || coords.length < 2) return chunk;
-              const startTs = chunk[0].timestamp;
-              const endTs = chunk[chunk.length - 1].timestamp;
-              const dt = endTs - startTs;
-              const n = coords.length;
-              return coords.map(([lng, lat], idx) => ({
-                lat,
-                lng,
-                timestamp: Math.round(startTs + (dt * idx) / Math.max(1, n - 1)),
-                speedKmh: seg.avgSpeedKmh,
-              }));
-            })
-          );
+          const matchedChunks: Point[][] = new Array(chunks.length);
+          const BATCH_SIZE = 5;
+          for (let b = 0; b < chunks.length; b += BATCH_SIZE) {
+            const batch = chunks.slice(b, b + BATCH_SIZE);
+            await Promise.all(
+              batch.map(async (chunk, offset) => {
+                const coords = await matchChunkWithOsrm(chunk);
+                if (!coords || coords.length < 2) {
+                  matchedChunks[b + offset] = chunk;
+                  return;
+                }
+                const startTs = chunk[0].timestamp;
+                const endTs = chunk[chunk.length - 1].timestamp;
+                const dt = endTs - startTs;
+                const n = coords.length;
+                matchedChunks[b + offset] = coords.map(([lng, lat], idx) => ({
+                  lat,
+                  lng,
+                  timestamp: Math.round(
+                    startTs + (dt * idx) / Math.max(1, n - 1)
+                  ),
+                  speedKmh: seg.avgSpeedKmh,
+                }));
+              })
+            );
+          }
 
           const stitched: Point[] = [];
           for (let c = 0; c < matchedChunks.length; c++) {
