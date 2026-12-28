@@ -796,19 +796,29 @@ export default function TravelMap({
       if (mins < 1) return "now";
       if (mins < 60) return `${mins}m`;
       const hrs = Math.floor(mins / 60);
-      return `${hrs}h`;
+      if (hrs < 24) return `${hrs}h`;
+      const days = Math.floor(hrs / 24);
+      return `${days}d`;
     };
 
     for (const loc of memberLocations) {
+      const ageMin = Math.max(0, Math.round((Date.now() - loc.timestamp) / 60_000));
+      const isStale = ageMin >= 120;
       const el = document.createElement("div");
-      el.className =
-        "flex items-center gap-1.5 rounded-full bg-zinc-950/90 border border-white/20 px-2.5 py-1 text-[11px] font-medium text-white shadow-xl backdrop-blur-md";
-      const sub =
-        loc.speedKmh > 2
+      el.className = `flex items-center gap-1.5 rounded-full bg-zinc-950/90 border px-2.5 py-1 text-[11px] font-medium text-white shadow-xl backdrop-blur-md ${
+        isStale ? "border-white/10 opacity-85" : "border-white/20"
+      }`;
+      const sub = isStale
+        ? `Last seen ${formatAgo(loc.timestamp)} ago`
+        : loc.speedKmh > 2
           ? `${loc.speedKmh} km/h`
           : loc.placeName || formatAgo(loc.timestamp);
       const batt = loc.battery != null ? ` · ${loc.battery}%` : "";
-      el.innerHTML = `<span class="h-2.5 w-2.5 rounded-full shrink-0" style="background:${loc.color}; box-shadow: 0 0 8px ${loc.color};"></span><span>${loc.name}</span><span class="text-[10px] text-zinc-400">${sub}${batt}</span>`;
+      el.innerHTML = `<span class="h-2.5 w-2.5 rounded-full shrink-0 ${
+        isStale ? "opacity-50" : ""
+      }" style="background:${loc.color}; ${
+        isStale ? "" : `box-shadow: 0 0 8px ${loc.color};`
+      }"></span><span>${loc.name}</span><span class="text-[10px] text-zinc-400">${sub}${batt}</span>`;
       el.onclick = () => {
         map.flyTo({ center: [loc.lng, loc.lat], zoom: 15, duration: 700 });
         onSelectMember?.(loc);

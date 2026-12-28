@@ -160,6 +160,13 @@ export async function GET(req: NextRequest) {
       string,
       { name: string; totalMinutes: number; visits: number }
     >();
+    const placeVisits: {
+      name: string;
+      date: string;
+      startTime: number;
+      endTime: number;
+      durationMinutes: number;
+    }[] = [];
 
     const todayLocal = formatLocalDate(Date.now(), tzOffsetMin);
     const placesSig = savedPlaces
@@ -250,6 +257,13 @@ export async function GET(req: NextRequest) {
           prev.totalMinutes += seg.durationMinutes;
           prev.visits += 1;
           placeTotals.set(seg.placeName, prev);
+          placeVisits.push({
+            name: seg.placeName,
+            date: d,
+            startTime: seg.startTime,
+            endTime: seg.endTime,
+            durationMinutes: seg.durationMinutes,
+          });
         }
       }
     }
@@ -336,39 +350,55 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const trips = odometers.map((odo) => {
-      const pts = allPoints.filter((p) => p.timestamp >= odo.started_at);
-      const stats = computeDailyAnalytics(`trip-${odo.id}`, pts, savedPlaces, 0);
-      let tripFuelDrivingKm = 0;
-      for (const seg of stats.segments) {
-        if (
-          seg.type === "journey" &&
-          seg.mode !== "walking" &&
-          seg.mode !== "stationary" &&
-          !passengerIds.has(seg.id)
-        ) {
-          tripFuelDrivingKm += seg.distanceKm;
+    const trips = await Promise.all(
+      odometers.map(async (odo) => {
+        const pts = allPoints.filter((p) => p.timestamp >= odo.started_at);
+        const stats = computeDailyAnalytics(`trip-${odo.id}`, pts, savedPlaces, 0);
+        const tripJSegs = stats.segments.filter(
+          (s): s is JourneySegment => s.type === "journey"
+        );
+        if (tripJSegs.length > 0) {
+          await snapSparseJourneysToRoads(tripJSegs);
         }
-      }
-      return {
-        id: odo.id,
-        label: odo.label,
-        startedAt: odo.started_at,
-        totalKm: stats.totalKm,
-        activeKm: stats.activeKm,
-        walkingKm: stats.walkingKm,
-        walkingMinutes: stats.walkingMinutes,
-        estimatedSteps: stats.estimatedSteps,
-        drivingKm: stats.drivingKm,
-        fuelDrivingKm: Number(tripFuelDrivingKm.toFixed(2)),
-        drivingMinutes: stats.drivingMinutes,
-        movingMinutes: stats.movingMinutes,
-        stopsCount: stats.placesCount,
-        maxSpeedKmh: stats.maxSpeedKmh,
-      };
-    });
+        let totalKm = 0;
+        let walkingKm = 0;
+        let drivingKm = 0;
+        let tripFuelDrivingKm = 0;
+        for (const seg of tripJSegs) {
+          totalKm += seg.distanceKm;
+          if (seg.mode === "walking") {
+            walkingKm += seg.distanceKm;
+          } else if (seg.mode !== "stationary") {
+            drivingKm += seg.distanceKm;
+            if (!passengerIds.has(seg.id)) {
+              tripFuelDrivingKm += seg.distanceKm;
+            }
+          }
+        }
+        const finalTotalKm = Number(totalKm.toFixed(2));
+        const finalWalkingKm = Number(walkingKm.toFixed(2));
+        const finalDrivingKm = Number(drivingKm.toFixed(2));
+        return {
+          id: odo.id,
+          label: odo.label,
+          startedAt: odo.started_at,
+          totalKm: finalTotalKm,
+          activeKm: finalWalkingKm,
+          walkingKm: finalWalkingKm,
+          walkingMinutes: stats.walkingMinutes,
+          estimatedSteps: Math.round(finalWalkingKm * 1312),
+          drivingKm: finalDrivingKm,
+          fuelDrivingKm: Number(tripFuelDrivingKm.toFixed(2)),
+          drivingMinutes: stats.drivingMinutes,
+          movingMinutes: stats.movingMinutes,
+          stopsCount: stats.placesCount,
+          maxSpeedKmh: stats.maxSpeedKmh,
+        };
+      })
+    );
 
     const fogHexes = getHexBoundaries(hexCounts);
+    placeVisits.sort((a, b) => b.startTime - a.startTime);
 
     return NextResponse.json({
       daily,
@@ -388,6 +418,7 @@ export async function GET(req: NextRequest) {
         last30: last30Summary,
       },
       topPlaces,
+      placeVisits,
       monthDays,
       lastPingAt,
       monthlyWeeks,

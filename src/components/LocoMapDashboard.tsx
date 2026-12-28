@@ -5,6 +5,7 @@ import TravelMap, { type MemberLiveLocation } from "./TravelMap";
 import AnalyticsSidebar, {
   type FuelDashboardData,
   type MonthlyWeek,
+  type PlaceVisit,
   type TripOdometer,
 } from "./AnalyticsSidebar";
 import LiveTrackerBar from "./LiveTrackerBar";
@@ -66,6 +67,7 @@ interface AnalyticsResponse {
     };
   };
   topPlaces: { name: string; totalMinutes: number; visits: number }[];
+  placeVisits?: PlaceVisit[];
   monthDays?: { date: string; totalKm: number }[];
   lastPingAt?: number | null;
   monthlyWeeks?: MonthlyWeek[];
@@ -970,6 +972,18 @@ export default function LocoMapDashboard() {
           <div className="pointer-events-auto absolute left-3 top-14 z-20 flex max-w-[calc(100vw-24px)] items-center gap-1.5 overflow-x-auto rounded-full border border-white/[0.08] bg-zinc-950/80 p-1 shadow-xl backdrop-blur-2xl lg:left-[380px] lg:top-4">
             {memberLocations.map((loc) => {
               const isSelected = loc.id === selectedMemberId;
+              const ageMin = Math.max(
+                0,
+                Math.round((Date.now() - loc.timestamp) / 60_000)
+              );
+              const isLive = ageMin <= 15;
+              const isStale = ageMin >= 120;
+              const ageLabel =
+                ageMin < 60
+                  ? `${ageMin}m`
+                  : ageMin < 1440
+                    ? `${Math.floor(ageMin / 60)}h`
+                    : `${Math.floor(ageMin / 1440)}d`;
               return (
                 <button
                   key={loc.id}
@@ -987,10 +1001,21 @@ export default function LocoMapDashboard() {
                   title={`Inspect ${loc.name}`}
                 >
                   <span
-                    className="h-2 w-2 rounded-full"
+                    className={`h-2 w-2 rounded-full ${
+                      isLive ? "animate-pulse" : isStale ? "opacity-50" : ""
+                    }`}
                     style={{ backgroundColor: loc.color }}
                   />
                   <span>{loc.name}</span>
+                  {isLive ? (
+                    <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-medium text-emerald-400">
+                      Live
+                    </span>
+                  ) : isStale ? (
+                    <span className="text-[10px] text-zinc-500">
+                      {ageLabel} ago
+                    </span>
+                  ) : null}
                 </button>
               );
             })}
@@ -1122,6 +1147,7 @@ export default function LocoMapDashboard() {
           allTime={data?.allTime ?? null}
           periods={data?.periods ?? null}
           topPlaces={data?.topPlaces ?? []}
+          placeVisits={data?.placeVisits ?? []}
           monthDays={data?.monthDays ?? []}
           lastPingAt={data?.lastPingAt ?? null}
           isRefreshing={isRefreshing}

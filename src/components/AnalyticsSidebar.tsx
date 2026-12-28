@@ -18,6 +18,8 @@ import {
   Trash2,
   RefreshCw,
   Radio,
+  Search,
+  X,
 } from "lucide-react";
 import type { FuelLogRow, FuelSettings } from "@/lib/db";
 import type {
@@ -58,6 +60,14 @@ interface TopPlace {
   name: string;
   totalMinutes: number;
   visits: number;
+}
+
+export interface PlaceVisit {
+  name: string;
+  date: string;
+  startTime: number;
+  endTime: number;
+  durationMinutes: number;
 }
 
 export interface TripOdometer {
@@ -112,6 +122,7 @@ interface AnalyticsSidebarProps {
   allTime: AllTimeStats | null;
   periods: { last7: PeriodSummary; last30: PeriodSummary } | null;
   topPlaces: TopPlace[];
+  placeVisits?: PlaceVisit[];
   monthDays?: { date: string; totalKm: number }[];
   lastPingAt?: number | null;
   isRefreshing?: boolean;
@@ -209,6 +220,7 @@ export default function AnalyticsSidebar({
   allTime,
   periods,
   topPlaces,
+  placeVisits = [],
   monthDays = [],
   lastPingAt = null,
   isRefreshing = false,
@@ -231,6 +243,7 @@ export default function AnalyticsSidebar({
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const [tab, setTab] = useState<"day" | "insights">("day");
   const [windowKey, setWindowKey] = useState<"7d" | "30d" | "all">("7d");
+  const [placeQuery, setPlaceQuery] = useState("");
 
   const maxWeekKm = Math.max(1, ...monthlyWeeks.map((w) => w.totalKm));
   const hourlyKm = daily?.hourlyKm || new Array(24).fill(0);
@@ -1082,13 +1095,95 @@ export default function AnalyticsSidebar({
               </div>
             )}
 
+            {/* Place & Visit Search */}
+            <div className="border-t border-white/[0.06] pt-4">
+              <div className="relative mb-3">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                <input
+                  type="text"
+                  value={placeQuery}
+                  onChange={(e) => setPlaceQuery(e.target.value)}
+                  placeholder="Search places & visits (e.g. Jeffin, Church)..."
+                  className="w-full rounded-xl border border-white/10 bg-white/[0.04] py-2 pl-8 pr-8 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-400/50 focus:outline-none"
+                />
+                {placeQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setPlaceQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300"
+                    title="Clear search"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {placeQuery.trim() ? (
+                <div className="mb-4 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                    <span>Matching visits</span>
+                    <span>
+                      {
+                        placeVisits.filter((v) =>
+                          v.name
+                            .toLowerCase()
+                            .includes(placeQuery.trim().toLowerCase())
+                        ).length
+                      }{" "}
+                      found
+                    </span>
+                  </div>
+                  {placeVisits
+                    .filter((v) =>
+                      v.name
+                        .toLowerCase()
+                        .includes(placeQuery.trim().toLowerCase())
+                    )
+                    .slice(0, 15)
+                    .map((v, idx) => (
+                      <button
+                        key={`${v.date}-${v.startTime}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          onSelectDate(v.date);
+                          setTab("day");
+                        }}
+                        className="flex w-full items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 text-left hover:border-emerald-400/40 hover:bg-white/[0.06] transition"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-medium text-zinc-100">
+                            {v.name}
+                          </div>
+                          <div className="text-[10px] text-zinc-400">
+                            {formatDisplayDate(v.date)} ·{" "}
+                            {formatTime(v.startTime)} – {formatTime(v.endTime)}
+                          </div>
+                        </div>
+                        <span className="shrink-0 font-mono text-[10px] text-emerald-400">
+                          {formatDuration(v.durationMinutes)}
+                        </span>
+                      </button>
+                    ))}
+                  {placeVisits.filter((v) =>
+                    v.name
+                      .toLowerCase()
+                      .includes(placeQuery.trim().toLowerCase())
+                  ).length === 0 && (
+                    <div className="rounded-xl border border-dashed border-white/10 px-4 py-4 text-center text-xs text-zinc-500">
+                      No visits matching &ldquo;{placeQuery.trim()}&rdquo;.
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+
             {/* Top Places Leaderboard */}
             <div className="border-t border-white/[0.06] pt-4">
               <div className="mb-3 flex items-center justify-between text-[11px]">
                 <span className="font-medium text-zinc-300">
                   Top Places (Time Spent)
                 </span>
-                <span className="text-zinc-500">All-time</span>
+                <span className="text-zinc-500">Tap to filter</span>
               </div>
 
               {topPlaces.length === 0 ? (
@@ -1104,7 +1199,12 @@ export default function AnalyticsSidebar({
                       Math.round((place.totalMinutes / maxPlaceMinutes) * 100)
                     );
                     return (
-                      <div key={place.name} className="space-y-1">
+                      <button
+                        key={place.name}
+                        type="button"
+                        onClick={() => setPlaceQuery(place.name)}
+                        className="w-full space-y-1 text-left hover:opacity-90 transition"
+                      >
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-medium text-zinc-200">
                             {place.name}
@@ -1120,7 +1220,7 @@ export default function AnalyticsSidebar({
                             style={{ width: `${pct}%` }}
                           />
                         </div>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
