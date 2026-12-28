@@ -123,15 +123,19 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const date = searchParams.get("date");
     const tzOffsetMin = Number(searchParams.get("tzOffset") || "0");
+    const memberId = searchParams.get("memberId") || "me";
 
     let points;
     if (date) {
       const startUtc =
         Date.parse(`${date}T00:00:00.000Z`) + tzOffsetMin * 60_000;
       const endUtc = startUtc + 24 * 60 * 60 * 1000 - 1;
-      points = await getLocationPoints({ dateRange: [startUtc, endUtc] });
+      points = await getLocationPoints({
+        dateRange: [startUtc, endUtc],
+        memberId,
+      });
     } else {
-      points = await getLocationPoints();
+      points = await getLocationPoints({ memberId });
     }
 
     return NextResponse.json({ points });

@@ -17,6 +17,7 @@ import {
   Fuel,
   Trash2,
   RefreshCw,
+  Radio,
 } from "lucide-react";
 import type { FuelLogRow, FuelSettings } from "@/lib/db";
 import type {
@@ -123,6 +124,7 @@ interface AnalyticsSidebarProps {
   viewingMember?: { name: string; color: string } | null;
   onExitMemberView?: () => void;
   onOpenFuelLog?: () => void;
+  onOpenPingHistory?: () => void;
   onDeleteFuelLog?: (id: number) => void;
   onTogglePassenger?: (journeyId: string, isPassenger: boolean) => void;
   onResetTrip: (id: "A" | "B") => void;
@@ -219,6 +221,7 @@ export default function AnalyticsSidebar({
   viewingMember,
   onExitMemberView,
   onOpenFuelLog,
+  onOpenPingHistory,
   onDeleteFuelLog,
   onTogglePassenger,
   onResetTrip,
@@ -536,15 +539,27 @@ export default function AnalyticsSidebar({
                 <span className="text-[11px] font-medium text-zinc-300">
                   Timeline
                 </span>
-                {daily && daily.segments.length > 0 && (
-                  <button
-                    onClick={handleExportCsv}
-                    className="flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-white/10 hover:text-white transition"
-                    title="Export day timeline as CSV"
-                  >
-                    <Download className="h-2.5 w-2.5" /> CSV
-                  </button>
-                )}
+                <div className="flex items-center gap-1.5">
+                  {onOpenPingHistory && (
+                    <button
+                      type="button"
+                      onClick={onOpenPingHistory}
+                      className="flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-white/10 hover:text-white transition"
+                      title="View raw GPS ping history"
+                    >
+                      <Radio className="h-2.5 w-2.5" /> Pings
+                    </button>
+                  )}
+                  {daily && daily.segments.length > 0 && (
+                    <button
+                      onClick={handleExportCsv}
+                      className="flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-white/10 hover:text-white transition"
+                      title="Export day timeline as CSV"
+                    >
+                      <Download className="h-2.5 w-2.5" /> CSV
+                    </button>
+                  )}
+                </div>
               </div>
 
               {!daily || daily.segments.length === 0 ? (

@@ -12,6 +12,7 @@ import ImportSyncModal, { type SavedPlaceItem } from "./ImportSyncModal";
 import ActionModal, { type ActionModalConfig } from "./ActionModal";
 import SpeedometerGauge from "./SpeedometerGauge";
 import FuelLogModal from "./FuelLogModal";
+import PingHistoryModal from "./PingHistoryModal";
 import type { FuelSettings, MemberRow } from "@/lib/db";
 import {
   computeDailyAnalytics,
@@ -86,6 +87,7 @@ export default function LocoMapDashboard() {
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isFuelModalOpen, setIsFuelModalOpen] = useState(false);
+  const [isPingHistoryOpen, setIsPingHistoryOpen] = useState(false);
   const [fuelData, setFuelData] = useState<FuelDashboardData | null>(null);
   const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(
     null
@@ -1142,6 +1144,7 @@ export default function LocoMapDashboard() {
             setMobileTab("map");
           }}
           onOpenFuelLog={() => setIsFuelModalOpen(true)}
+          onOpenPingHistory={() => setIsPingHistoryOpen(true)}
           onDeleteFuelLog={handleDeleteFuelLog}
           onTogglePassenger={handleTogglePassenger}
           onResetTrip={handleResetTrip}
@@ -1242,6 +1245,26 @@ export default function LocoMapDashboard() {
             : (fuelData?.settings.petrolPrice ?? 104.5)
         }
         onSubmit={handleAddFuelLog}
+      />
+
+      <PingHistoryModal
+        isOpen={isPingHistoryOpen}
+        onClose={() => setIsPingHistoryOpen(false)}
+        date={selectedDate}
+        memberId={
+          showMemberInSidebar && selectedMemberLoc
+            ? selectedMemberLoc.id
+            : "me"
+        }
+        memberName={
+          showMemberInSidebar && selectedMemberLoc
+            ? selectedMemberLoc.name
+            : undefined
+        }
+        onFocusPoint={(lat, lng) => {
+          setFocusTarget({ lat, lng, ts: Date.now() });
+          setMobileTab("map");
+        }}
       />
 
       <ActionModal
