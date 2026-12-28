@@ -18,6 +18,7 @@ interface PingHistoryModalProps {
   isOpen: boolean;
   onClose: () => void;
   date: string;
+  accessToken?: string | null;
   memberId?: string;
   memberName?: string;
   onFocusPoint?: (lat: number, lng: number) => void;
@@ -45,6 +46,7 @@ export default function PingHistoryModal({
   isOpen,
   onClose,
   date,
+  accessToken,
   memberId = "me",
   memberName,
   onFocusPoint,
@@ -53,12 +55,23 @@ export default function PingHistoryModal({
   const [loading, setLoading] = useState(false);
   const [newestFirst, setNewestFirst] = useState(true);
 
-  const loadPings = async () => {
-    setLoading(true);
+  const todayLocal = (() => {
+    const now = new Date();
+    const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
+    return local.toISOString().slice(0, 10);
+  })();
+  const isToday = date === todayLocal;
+
+  const loadPings = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const tzOffset = new Date().getTimezoneOffset();
+      const headers: HeadersInit = accessToken
+        ? { Authorization: `Bearer ${accessToken}` }
+        : {};
       const res = await fetch(
-        `/api/locations?date=${encodeURIComponent(date)}&tzOffset=${tzOffset}&memberId=${encodeURIComponent(memberId)}`
+        `/api/locations?date=${encodeURIComponent(date)}&tzOffset=${tzOffset}&memberId=${encodeURIComponent(memberId)}`,
+        { headers }
       );
       if (res.ok) {
         const json = await res.json();
@@ -67,15 +80,18 @@ export default function PingHistoryModal({
     } catch {
       // ignore network error
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     if (!isOpen) return;
     loadPings();
+    if (!isToday) return;
+    const id = setInterval(() => loadPings(true), 5000);
+    return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, date, memberId]);
+  }, [isOpen, date, memberId, accessToken, isToday]);
 
   if (!isOpen) return null;
 
@@ -107,9 +123,17 @@ export default function PingHistoryModal({
           <div className="flex items-center gap-2">
             <Radio className="h-4 w-4 text-emerald-400" />
             <div>
-              <h3 className="text-sm font-semibold text-white">
-                Ping History · {memberName || "You"}
-              </h3>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-semibold text-white">
+                  Ping History · {memberName || "You"}
+                </h3>
+                {isToday && (
+                  <span className="flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                    Live
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] text-zinc-400">{date}</p>
             </div>
           </div>
@@ -125,7 +149,7 @@ export default function PingHistoryModal({
             </button>
             <button
               type="button"
-              onClick={loadPings}
+              onClick={() => loadPings(false)}
               disabled={loading}
               className="rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-zinc-300 hover:bg-white/10 hover:text-white transition disabled:opacity-50"
               title="Refresh pings"

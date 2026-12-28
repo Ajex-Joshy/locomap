@@ -1251,6 +1251,7 @@ export default function LocoMapDashboard() {
         isOpen={isPingHistoryOpen}
         onClose={() => setIsPingHistoryOpen(false)}
         date={selectedDate}
+        accessToken={accessToken}
         memberId={
           showMemberInSidebar && selectedMemberLoc
             ? selectedMemberLoc.id
