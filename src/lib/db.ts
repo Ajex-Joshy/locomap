@@ -208,9 +208,14 @@ function getSqlite(): DatabaseSync {
       `ALTER TABLE location_points ADD COLUMN member_id TEXT NOT NULL DEFAULT 'me';`
     );
   }
-  db.exec(
-    `CREATE INDEX IF NOT EXISTS idx_location_points_member ON location_points(member_id, timestamp);`
-  );
+  db.exec(`
+    DELETE FROM location_points
+    WHERE id NOT IN (
+      SELECT MIN(id) FROM location_points GROUP BY member_id, timestamp
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_location_points_member_ts
+      ON location_points(member_id, timestamp);
+  `);
 
   sqliteInstance = db;
   return db;
@@ -256,6 +261,9 @@ async function getPg(): Promise<Pool> {
 
       CREATE INDEX IF NOT EXISTS idx_location_points_h3
         ON location_points(h3_index);
+
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_location_points_member_ts
+        ON location_points(member_id, timestamp);
 
       CREATE TABLE IF NOT EXISTS places (
         id SERIAL PRIMARY KEY,
@@ -349,9 +357,11 @@ export async function insertLocationPoints(
           lat, lng, accuracy, altitude, speed, heading,
           timestamp, source, battery, h3_index, member_id, created_at
         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        ON CONFLICT (member_id, timestamp) DO NOTHING
       `;
+      let inserted = 0;
       for (const pt of points) {
-        await client.query(sql, [
+        const res = await client.query(sql, [
           pt.lat,
           pt.lng,
           pt.accuracy,
@@ -365,9 +375,10 @@ export async function insertLocationPoints(
           pt.member_id || "me",
           now,
         ]);
+        inserted += res.rowCount ?? 0;
       }
       await client.query("COMMIT");
-      return points.length;
+      return inserted;
     } catch (err) {
       await client.query("ROLLBACK");
       throw err;
@@ -378,15 +389,16 @@ export async function insertLocationPoints(
 
   const db = getSqlite();
   const stmt = db.prepare(`
-    INSERT INTO location_points (
+    INSERT OR IGNORE INTO location_points (
       lat, lng, accuracy, altitude, speed, heading,
       timestamp, source, battery, h3_index, member_id, created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   db.exec("BEGIN");
   try {
+    let inserted = 0;
     for (const pt of points) {
-      stmt.run(
+      const info = stmt.run(
         pt.lat,
         pt.lng,
         pt.accuracy,
@@ -400,9 +412,10 @@ export async function insertLocationPoints(
         pt.member_id || "me",
         now
       );
+      inserted += Number(info.changes ?? 0);
     }
     db.exec("COMMIT");
-    return points.length;
+    return inserted;
   } catch (err) {
     db.exec("ROLLBACK");
     throw err;

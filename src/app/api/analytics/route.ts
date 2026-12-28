@@ -10,11 +10,24 @@ import {
   computeDailyAnalytics,
   computeH3Index,
   getHexBoundaries,
+  type DailyAnalytics,
   type JourneySegment,
 } from "@/lib/geo";
 import { reverseGeocodeStop } from "@/lib/geocode";
 import { snapSparseJourneysToRoads } from "@/lib/routing";
 import { isRequestAuthorized } from "@/lib/auth";
+
+// In-memory cache for past days' road-snapped daily analytics so Insights & Day Report
+// always agree without re-running OSRM or segmentation on every 10s poll.
+const pastDayCache = new Map<string, DailyAnalytics>();
+
+function setPastDayCache(key: string, val: DailyAnalytics) {
+  if (pastDayCache.size > 120) {
+    const firstKey = pastDayCache.keys().next().value;
+    if (firstKey) pastDayCache.delete(firstKey);
+  }
+  pastDayCache.set(key, val);
+}
 
 function formatLocalDate(timestampMs: number, tzOffsetMin: number): string {
   const shifted = new Date(timestampMs - tzOffsetMin * 60_000);
@@ -134,16 +147,64 @@ export async function GET(req: NextRequest) {
       { name: string; totalMinutes: number; visits: number }
     >();
 
+    const todayLocal = formatLocalDate(Date.now(), tzOffsetMin);
+    const placesSig = savedPlaces
+      .map((p) => `${p.id}:${p.name}:${p.radius_m}`)
+      .join(",");
+
+    const dailyStatsByDate = new Map<string, DailyAnalytics>();
+    dailyStatsByDate.set(requestedDate, daily);
+
+    const otherDates = availableDates.filter((d) => d !== requestedDate);
+    await Promise.all(
+      otherDates.map(async (d) => {
+        const pts = byDate.get(d) || [];
+        const lastTs = pts.length > 0 ? pts[pts.length - 1].timestamp : 0;
+        const cacheKey = `${d}|${pts.length}|${lastTs}|${placesSig}|${tzOffsetMin}`;
+        if (d < todayLocal) {
+          const cached = pastDayCache.get(cacheKey);
+          if (cached) {
+            dailyStatsByDate.set(d, cached);
+            return;
+          }
+        }
+
+        const stats = computeDailyAnalytics(d, pts, savedPlaces, tzOffsetMin);
+        const jSegs = stats.segments.filter(
+          (s): s is JourneySegment => s.type === "journey"
+        );
+        if (jSegs.length > 0) {
+          await snapSparseJourneysToRoads(jSegs);
+          let totalKm = 0;
+          let walkingKm = 0;
+          let drivingKm = 0;
+          for (const j of jSegs) {
+            totalKm += j.distanceKm;
+            if (j.mode === "walking") walkingKm += j.distanceKm;
+            else if (j.mode !== "stationary") drivingKm += j.distanceKm;
+          }
+          stats.totalKm = Number(totalKm.toFixed(2));
+          stats.walkingKm = Number(walkingKm.toFixed(2));
+          stats.drivingKm = Number(drivingKm.toFixed(2));
+          stats.kmByMode = {
+            stationary: 0,
+            walking: stats.walkingKm,
+            cycling: 0,
+            driving: stats.drivingKm,
+            transit: 0,
+          };
+          stats.estimatedSteps = Math.round(stats.walkingKm * 1312);
+          stats.activeKm = stats.walkingKm;
+        }
+        if (d < todayLocal) {
+          setPastDayCache(cacheKey, stats);
+        }
+        dailyStatsByDate.set(d, stats);
+      })
+    );
+
     for (const d of availableDates) {
-      const stats =
-        d === requestedDate
-          ? daily
-          : computeDailyAnalytics(
-              d,
-              byDate.get(d) || [],
-              savedPlaces,
-              tzOffsetMin
-            );
+      const stats = dailyStatsByDate.get(d)!;
       allTimeKm += stats.totalKm;
       allTimeActiveKm += stats.activeKm;
       allTimeMovingMin += stats.movingMinutes;
@@ -241,15 +302,8 @@ export async function GET(req: NextRequest) {
       if (!d.startsWith(monthPrefix)) continue;
       const dayNum = Number(d.slice(8, 10));
       const idx = dayNum <= 7 ? 0 : dayNum <= 14 ? 1 : dayNum <= 21 ? 2 : 3;
-      const stats =
-        d === requestedDate
-          ? daily
-          : computeDailyAnalytics(
-              d,
-              byDate.get(d) || [],
-              savedPlaces,
-              tzOffsetMin
-            );
+      const stats = dailyStatsByDate.get(d);
+      if (!stats) continue;
       monthlyWeeks[idx].totalKm = Number(
         (monthlyWeeks[idx].totalKm + stats.totalKm).toFixed(2)
       );

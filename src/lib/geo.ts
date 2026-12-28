@@ -141,16 +141,45 @@ export function inferTransportMode(
 }
 
 /**
- * Filters out low-accuracy points (>100m), unrealistic GPS teleport spikes (>350 km/h),
- * and high-frequency indoor micro-jitter (<10m within 45s while stationary).
+ * Two-tier accuracy filter:
+ * - Always drops coarse cell-tower spikes (>350m) and unrealistic GPS teleports (>350 km/h).
+ * - Keeps <=100m fixes always; keeps 100m-350m fixes only when no <=100m fix exists within ±2 min
+ *   so sparse trips don't vanish.
+ * - Suppresses high-frequency indoor micro-jitter (<10m within 45s while stationary).
  */
 export function filterCleanPoints(points: RawPoint[]): RawPoint[] {
   const sorted = [...points].sort((a, b) => a.timestamp - b.timestamp);
+
+  // Pre-collect high-accuracy timestamps (<=100m or unknown) for fallback check
+  const goodTimestamps: number[] = [];
+  for (const pt of sorted) {
+    if (pt.accuracy == null || pt.accuracy <= 100) {
+      goodTimestamps.push(pt.timestamp);
+    }
+  }
+
+  let goodIdx = 0;
+  const hasNearbyGoodFix = (ts: number): boolean => {
+    while (
+      goodIdx < goodTimestamps.length &&
+      goodTimestamps[goodIdx] < ts - 120_000
+    ) {
+      goodIdx++;
+    }
+    return (
+      goodIdx < goodTimestamps.length &&
+      Math.abs(goodTimestamps[goodIdx] - ts) <= 120_000
+    );
+  };
+
   const cleaned: RawPoint[] = [];
 
   for (let idx = 0; idx < sorted.length; idx++) {
     const pt = sorted[idx];
-    if (pt.accuracy != null && pt.accuracy > 100) continue;
+    if (pt.accuracy != null) {
+      if (pt.accuracy > 350) continue;
+      if (pt.accuracy > 100 && hasNearbyGoodFix(pt.timestamp)) continue;
+    }
 
     if (cleaned.length > 0) {
       const prev = cleaned[cleaned.length - 1];
@@ -314,6 +343,12 @@ export function segmentDayTimeline(
       if (dtMs > MAX_IDLE_GAP_MS) {
         const gapSpeedKmh = gapKm / (dtMs / 3_600_000);
 
+        const prevSaved = matchSavedPlace(prev.lat, prev.lng, savedPlaces);
+        const isLikelyStop =
+          gapSpeedKmh < 5 ||
+          (Boolean(prevSaved) && gapSpeedKmh < 20) ||
+          (dtMs >= 20 * 60_000 && gapSpeedKmh < 12);
+
         if (gapKm <= 0.15) {
           emitJourneyChunk(chunk);
           // Stationary overnight/idle gap -> emit as a Stay
@@ -334,7 +369,7 @@ export function segmentDayTimeline(
             isCustomPlace: Boolean(matched),
           });
           chunk = [curr];
-        } else if (gapSpeedKmh < 5) {
+        } else if (isLikelyStop) {
           emitJourneyChunk(chunk);
           // Quiet stop at `prev` followed by departure to `curr`
           const estTravelMs = Math.min(
@@ -343,7 +378,7 @@ export function segmentDayTimeline(
           );
           const stayEnd = curr.timestamp - estTravelMs;
           if (stayEnd - prev.timestamp >= MIN_STAY_MS) {
-            const matched = matchSavedPlace(prev.lat, prev.lng, savedPlaces);
+            const matched = prevSaved || matchSavedPlace(prev.lat, prev.lng, savedPlaces);
             segments.push({
               type: "stay",
               id: `stay-${prev.timestamp}`,
