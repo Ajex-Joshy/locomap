@@ -25,7 +25,7 @@ async function matchChunkWithOsrm(
 ): Promise<[number, number][] | null> {
   if (chunk.length < 4) return null;
 
-  const key = `match1:${chunk[0].timestamp}:${chunk[chunk.length - 1].timestamp}:${chunk.length}`;
+  const key = `match2:${chunk[0].timestamp}:${chunk[chunk.length - 1].timestamp}:${chunk.length}`;
   try {
     const cached = await getCachedGeocode(key);
     if (cached) {
@@ -53,7 +53,7 @@ async function matchChunkWithOsrm(
       .map((d) => `${d.pt.lng},${d.pt.lat}`)
       .join(";");
     const tsStr = deduped.map((d) => d.sec).join(";");
-    const radStr = deduped.map(() => "30").join(";");
+    const radStr = deduped.map(() => "50").join(";");
     const url = `https://router.project-osrm.org/match/v1/driving/${coordsStr}?overview=full&geometries=geojson&timestamps=${tsStr}&radiuses=${radStr}&gaps=ignore&tidy=true`;
 
     const res = await fetch(url, {
@@ -70,15 +70,22 @@ async function matchChunkWithOsrm(
       }[];
     };
 
-    if (json.code !== "Ok" || !json.matchings || json.matchings.length !== 1) {
+    if (json.code !== "Ok" || !json.matchings || json.matchings.length === 0) {
       return null;
     }
 
-    const matched = json.matchings[0];
-    const coords = matched.geometry?.coordinates;
-    if (!coords || coords.length < 2) return null;
+    const coords: [number, number][] = [];
+    let totalDistM = 0;
+    for (const m of json.matchings) {
+      const mc = m.geometry?.coordinates;
+      if (!mc || mc.length < 2) continue;
+      totalDistM += m.distance;
+      if (coords.length === 0) coords.push(...mc);
+      else coords.push(...mc.slice(1));
+    }
+    if (coords.length < 2) return null;
 
-    const matchedKm = matched.distance / 1000;
+    const matchedKm = totalDistM / 1000;
     if (matchedKm < gpsKm * 0.9 || matchedKm > gpsKm * 1.22 + 0.2) {
       return null;
     }

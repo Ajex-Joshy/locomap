@@ -207,7 +207,33 @@ export function filterCleanPoints(points: RawPoint[]): RawPoint[] {
     }
     cleaned.push(pt);
   }
-  return cleaned;
+
+  // Drop single-point lateral GPS bounces: a >35m-accuracy ping sandwiched between
+  // accurate (<=25m) neighbors within 35s that adds >40m of triangle detour.
+  if (cleaned.length < 3) return cleaned;
+  const debounced: RawPoint[] = [cleaned[0]];
+  for (let i = 1; i < cleaned.length - 1; i++) {
+    const prev = debounced[debounced.length - 1];
+    const curr = cleaned[i];
+    const next = cleaned[i + 1];
+    if (
+      curr.accuracy != null &&
+      curr.accuracy > 35 &&
+      (prev.accuracy == null || prev.accuracy <= 25) &&
+      (next.accuracy == null || next.accuracy <= 25) &&
+      next.timestamp - prev.timestamp <= 35_000
+    ) {
+      const d1 = haversineKm(prev.lat, prev.lng, curr.lat, curr.lng);
+      const d2 = haversineKm(curr.lat, curr.lng, next.lat, next.lng);
+      const direct = haversineKm(prev.lat, prev.lng, next.lat, next.lng);
+      if (d1 + d2 > direct + 0.04) {
+        continue;
+      }
+    }
+    debounced.push(curr);
+  }
+  debounced.push(cleaned[cleaned.length - 1]);
+  return debounced;
 }
 
 export interface NamedPlace {
